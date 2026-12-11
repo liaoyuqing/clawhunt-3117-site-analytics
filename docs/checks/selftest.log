@@ -3,8 +3,9 @@
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 [3/4] pytest (needs PostgreSQL 16)
-.......................................................................  [100%]
-71 passed in 27.25s
+........................................................................ [ 94%]
+....                                                                     [100%]
+76 passed in 28.95s
 [4/4] alembic downgrade base
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.

@@ -30,7 +30,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `site-web/tests/track.test.ts` | DNT/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
 | `scripts/verify_offline.py` | one command that runs both offline checks in a clean environment |
-| `scripts/offline_checks.py` | static checks without a database (37 checks) |
+| `scripts/offline_checks.py` | static checks without a database (38 checks) |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (43 checks) |
 | `scripts/gen_salt_key.py` | generates the static `SALT_AT_REST_KEY` (32 bytes, base64) |
 | `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe; prints SKIP and exits 0 when `TEST_DATABASE_URL` is absent |
@@ -84,14 +84,14 @@ Three tiers, from no database at all to the full suite:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `python scripts/verify_offline.py` | Python only | runs both offline tiers in a clean environment and prints `OFFLINE VERIFY OK (checks=37, e2e=43)`; this is sufficient to review AC2 and the retention rule without PostgreSQL |
-| `python scripts/offline_checks.py` | Python only | 37 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist, privacy branches, PV/UV source, visitor hash, envelope encryption, referrer/utm rules, pure retention plan |
+| `python scripts/verify_offline.py` | Python only | runs both offline tiers in a clean environment and prints `OFFLINE VERIFY OK (checks=38, e2e=43)`; this is sufficient to review AC2 and the retention rule without PostgreSQL |
+| `python scripts/offline_checks.py` | Python only | 38 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist, privacy branches, PV/UV source, visitor hash, envelope encryption, referrer/utm rules, context-anchored secret redaction, pure retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `python scripts/log_redaction_demo.py` | Python only | two synthetic access-log records arrive as `[client-address]`; exits 0 only when no literal address remains |
+| `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
 
-Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (37 checks)`,
+Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (38 checks)`,
 `OFFLINE E2E OK (43 checks)`) and exit non-zero on the first failure.
 `verify_offline.py` strips `DATABASE_URL`, `TEST_DATABASE_URL`, `REDIS_URL` and
 `SALT_AT_REST_KEY` from the child environment, which proves the offline path
@@ -168,6 +168,15 @@ in `app/services/events.py`.
   messages, `%` arguments and exception tracebacks before formatting, so neither
   an access log nor a stack trace can leak the raw address.  Tests:
   `tests/test_log_redaction.py` covers the message and traceback paths.
+- The same filter redacts credentials by context, not by bare length: `Bearer`,
+  `sk-`/`rk-`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, `cph_<32 hex>`,
+  `AKIA` access-key ids, three-part `eyJ...` JWTs, and
+  `password|token|secret|api_key|access_token=<value>` assignments (including URL
+  query values).  A bare hex string is deliberately not a secret, so
+  `?id=<hex>` and `utm_content=<hex>` survive logging and analytics parsing;
+  `tests/test_secret_redaction.py` pins that reverse case.  Redaction is only
+  applied to free text on its way to a handler or traceback, never to
+  `normalize_event()` fields or guard inputs.
 - `X-Site-Id` is checked against `REGISTERED_SITE_IDS` (plus the default site);
   an unregistered or malformed id gets `400` before any row is built.  The origin
   check fails closed: a present `Origin`/`Referer` must be in `ALLOWED_ORIGINS`
@@ -306,27 +315,27 @@ rejected rather than treated as global access.
 ## Tests and evidence
 
 - `pytest` without `TEST_DATABASE_URL` exits 0: the offline tests run and the
-  PostgreSQL tests skip (28 passed, 43 skipped on the captured run).  With a
+  PostgreSQL tests skip (33 passed, 43 skipped on the captured run).  With a
   dedicated PostgreSQL 16 database the full suite runs Alembic on a clean
-  schema and reports **71 passed**.
+  schema and reports **76 passed**.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under DNT and GPC, zero calls for non-whitelisted events,
   the exact beacon payload, and that no cookie is written (9 tests).
 - `python scripts/verify_offline.py` is the review entry point for AC2 and the
   retention rule; it strips database/Redis/key variables from the child
-  environment and prints `OFFLINE VERIFY OK (checks=37, e2e=43)`.
-- `python scripts/offline_checks.py` (37 checks) does not connect to PostgreSQL
+  environment and prints `OFFLINE VERIFY OK (checks=38, e2e=43)`.
+- `python scripts/offline_checks.py` (38 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
   model on SQLite, checks the visitor hash and envelope-encryption code, the
-  referrer/utm rules, the pure partition plan and the TypeScript privacy
-  branches.
+  referrer/utm rules, the pure partition plan, the TypeScript privacy branches
+  and context-anchored secret redaction.
 - `python scripts/offline_e2e.py` (43 checks) builds the schema with
   `Base.metadata.create_all` on in-memory SQLite and asserts the whitelist drop,
   the `form_error` field-name-only rule, PV/UV and both funnels, the daily-row
   equality, the encrypted Redis salt with TTL and wrong-key failure, referrer
   host normalisation, utm truncation/rejection, the fabricated-partition
   retention plan and idempotence, the fail-closed origin guard, server-side
-  privacy headers and traceback redaction.
+  privacy headers, traceback redaction and the seeded secret forms.
 - Captured output lives in `docs/checks/`: `verify-offline.log`,
   `offline-checks.log`, `offline-e2e.log`, `pytest.log`, `pytest-offline.log`,
   `vitest.log`, `log-redaction.log`, `alembic.log`, `alembic-down.log`,
@@ -334,9 +343,10 @@ rejected rather than treated as global access.
 - `tests/test_request_guard.py` covers site registration and Origin/Referer
   allowlisting, including the default-deny empty allowlist;
   `tests/test_log_redaction.py` covers filter installation and the collector
-  path end to end; `tests/test_events.py` covers referrer/utm sanitisation
-  offline and `tests/test_visitor.py` covers envelope encryption, key failure
-  and the daily rotation contract.
+  path end to end; `tests/test_secret_redaction.py` pins the context-anchored
+  secret forms and the bare-hex reverse case; `tests/test_events.py` covers
+  referrer/utm sanitisation offline and `tests/test_visitor.py` covers envelope
+  encryption, key failure and the daily rotation contract.
 
 ## Known boundaries
 

@@ -1,3 +1,4 @@
 uvicorn.access INFO client=[client-address] x-forwarded-for: [client-address]
 uvicorn.access WARNING trace client=[client-address]
-LOG REDACTION OK (2 lines, 0 raw addresses)
+uvicorn.access INFO auth=[secret] callback=[secret] [secret]
+LOG REDACTION OK (3 lines, 0 raw addresses, 0 raw secrets)

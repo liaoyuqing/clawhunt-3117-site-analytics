@@ -9,6 +9,7 @@
 [ok] daily salt is per-day runtime data stored in Redis
 [ok] visitor id is HMAC-SHA256 keyed by the daily salt
 [ok] log redaction also covers exception tracebacks
+[ok] log secret redaction is context-anchored, not bare hex
 [ok] purge drops whole partitions before deleting rows
 [ok] CLI exposes aggregate and purge commands
 [ok] daily UV counts distinct page_view visitors only
@@ -35,4 +36,4 @@
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] offline entrypoint and PG skip path are present
-OFFLINE CHECKS OK (37 checks)
+OFFLINE CHECKS OK (38 checks)

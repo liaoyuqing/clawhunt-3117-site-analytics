@@ -126,6 +126,16 @@ def main() -> int:
         "record.exc_text" in redaction and "traceback.format_exception" in redaction,
     )
     check(
+        "log secret redaction is context-anchored, not bare hex",
+        "SECRET_RE" in redaction
+        and "Bearer" in redaction
+        and "cph_" in redaction
+        and "AKIA" in redaction
+        and "eyJ" in redaction
+        and "access[_-]?token" in redaction
+        and "0-9a-f]{24" not in redaction,
+    )
+    check(
         "purge drops whole partitions before deleting rows",
         "DROP TABLE IF EXISTS" in purge and "DELETE FROM" in purge,
     )
