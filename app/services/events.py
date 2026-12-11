@@ -5,6 +5,7 @@ reduced to a small allowlist; form_error never keeps a field value.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -21,9 +22,26 @@ FORM_FIELDS = frozenset(
 )
 DEVICE_TYPES = frozenset({"desktop", "mobile", "tablet", "other"})
 UTM_KEYS = ("source", "medium", "campaign", "content", "term")
+UTM_ALIASES = {
+    "source": "source",
+    "medium": "medium",
+    "campaign": "campaign",
+    "content": "content",
+    "term": "term",
+    "utm_source": "source",
+    "utm_medium": "medium",
+    "utm_campaign": "campaign",
+    "utm_content": "content",
+    "utm_term": "term",
+}
+UTM_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+HOSTNAME = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
+)
+IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 MAX_PATH = 512
 MAX_DOMAIN = 255
-MAX_UTM = 128
+MAX_UTM = 64
 MAX_PROP = 64
 
 
@@ -40,28 +58,66 @@ def clean_path(value: object) -> str:
     return path[:MAX_PATH]
 
 
-def referrer_domain(value: object) -> str | None:
+def _has_control(value: str) -> bool:
+    return any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def referrer_domain(
+    value: object, allowed_domains: frozenset[str] | None = None
+) -> str | None:
+    """Store only the host of a valid http(s) or bare-domain referrer.
+
+    Path, query, fragment, userinfo and port are discarded by parsing; IP
+    literals, control characters and malformed hosts are rejected.  When an
+    allowlist is supplied, an unlisted host is dropped as well.
+    """
     raw = truncate(value, 2048).strip()
-    if not raw:
+    if not raw or _has_control(raw):
         return None
-    parsed = urlsplit(raw if "//" in raw else "//" + raw)
+    candidate = raw
+    if "://" not in candidate and not candidate.startswith("//"):
+        candidate = "//" + candidate
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return None
+    if parsed.scheme and parsed.scheme.lower() not in {"http", "https"}:
+        return None
     host = (parsed.hostname or "").lower().strip(".")
-    if not host:
+    if not host or ":" in host or IPV4.match(host):
+        return None
+    if not HOSTNAME.match(host):
+        return None
+    if allowed_domains is not None and host not in allowed_domains:
         return None
     return host[:MAX_DOMAIN]
 
 
-def clean_utm(value: object) -> dict[str, str]:
+def clean_utm(value: object, dropped: dict[str, int] | None = None) -> dict[str, str]:
+    """Keep only allowlisted utm keys whose values are short safe tokens.
+
+    The long ``utm_source`` form and its short ``source`` form both map to
+    the stored key; unknown keys are ignored.  Values may contain letters,
+    digits, dot, dash and underscore, are truncated to 64 characters, and any
+    control character or other symbol causes the value to be dropped.
+    """
     if not isinstance(value, dict):
         return {}
     result: dict[str, str] = {}
-    for key in UTM_KEYS:
-        item = value.get(key)
-        if item is None:
+    for raw_key, item in value.items():
+        canonical = UTM_ALIASES.get(str(raw_key).strip().lower())
+        if canonical is None or item is None:
             continue
-        text = truncate(item, MAX_UTM).strip()
-        if text:
-            result[key] = text
+        text = truncate(item, MAX_UTM * 4).strip()
+        if _has_control(text):
+            if dropped is not None:
+                dropped["utm"] = dropped.get("utm", 0) + 1
+            continue
+        text = text[:MAX_UTM]
+        if text and UTM_VALUE.match(text):
+            result[canonical] = text
+        elif text and dropped is not None:
+            dropped["utm"] = dropped.get("utm", 0) + 1
     return result
 
 
@@ -85,6 +141,8 @@ def normalize_event(
     org_id: UUID | None,
     visitor: str,
     occurred_at: datetime,
+    allowed_domains: frozenset[str] | None = None,
+    dropped: dict[str, int] | None = None,
 ) -> SiteAnalyticsEvent | None:
     """Build an ORM row, or return None when the event is not acceptable."""
     name = truncate(payload.get("event"), 64)
@@ -107,14 +165,17 @@ def normalize_event(
         if field_name not in FORM_FIELDS:
             return None
         props = {}  # field values are never stored
+    domain = referrer_domain(payload.get("referrer"), allowed_domains)
+    if domain is None and payload.get("referrer") and dropped is not None:
+        dropped["referrer"] = dropped.get("referrer", 0) + 1
     return SiteAnalyticsEvent(
         site_id=site_id,
         org_id=org_id,
         event_name=name,
         visitor_id=visitor,
         path=clean_path(payload.get("path")),
-        referrer_domain=referrer_domain(payload.get("referrer")),
-        utm=clean_utm(payload.get("utm")),
+        referrer_domain=domain,
+        utm=clean_utm(payload.get("utm"), dropped),
         device_type=clean_device(payload.get("device")),
         step=step,
         field_name=field_name,

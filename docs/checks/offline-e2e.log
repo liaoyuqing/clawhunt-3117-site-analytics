@@ -6,12 +6,17 @@
 [ok] form_error stores the field name and never the field value
 [ok] payload is sanitised before storage
 [ok] query strings never reach the path column
+[ok] referrer keeps only the hostname, not userinfo, port or query
+[ok] invalid, IP-literal or unlisted referrers are dropped to empty
+[ok] utm keeps allowlisted keys, truncates to 64 characters
+[ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable 32 hex hash of ip, ua and salt
 [ok] visitor id is HMAC-SHA256 keyed by the daily salt
 [ok] visitor id changes when only the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates on the next UTC day
-[ok] Redis stores the salt with TTL to the next UTC midnight
+[ok] Redis stores an AES-GCM envelope with TTL to the next UTC midnight
+[ok] a Redis dump cannot be decrypted without SALT_AT_REST_KEY
 [ok] Redis outage raises SaltStoreError instead of switching salt
 [ok] server-side privacy signals are parsed independently
 [ok] registered site ids are required, the default stays accepted
@@ -34,4 +39,6 @@
 [ok] empty days are filled with zeros
 [ok] retention keeps 180 days and rejects a zero window
 [ok] partition bound parsing drives the drop-or-trim decision
-OFFLINE E2E OK (36 checks)
+[ok] offline retention plan drops only the expired partition
+[ok] retention plan is idempotent when run again on the rest
+OFFLINE E2E OK (43 checks)

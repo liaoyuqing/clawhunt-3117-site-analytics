@@ -30,7 +30,7 @@ def test_whitelisted_event_is_stored_and_sanitised(client, engine):
         json={
             "event": "page_view",
             "path": "/join?phone=13800000000#top",
-            "referrer": "https://news.example.com/a?b=1",
+            "referrer": "https://site.example.com/a?b=1",
             "utm": {"source": "news", "bogus": "drop-me"},
             "device": "mobile",
         },
@@ -40,10 +40,22 @@ def test_whitelisted_event_is_stored_and_sanitised(client, engine):
     row = _row(engine)
     assert row.event_name == "page_view"
     assert row.path == "/join"
-    assert row.referrer_domain == "news.example.com"
+    assert row.referrer_domain == "site.example.com"
     assert row.utm == {"source": "news"}
     assert row.device_type == "mobile"
     assert len(row.visitor_id) == 32
+    assert "?" not in str(row.referrer_domain)
+
+
+def test_unlisted_referrer_is_dropped_but_event_is_kept(client, engine):
+    response = client.post(
+        "/api/site/collect",
+        json={"event": "page_view", "referrer": "https://news.example.com/a?b=1"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 204
+    row = _row(engine)
+    assert row.referrer_domain is None
 
 
 def test_non_whitelisted_event_is_not_stored(client, engine):

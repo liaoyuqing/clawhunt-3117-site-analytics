@@ -1,9 +1,12 @@
 """Retention: drop whole monthly partitions past retention, else delete rows.
 
-The cut-off decision is a pair of pure functions so it can be asserted without
+The cut-off decision is a set of pure functions so it can be asserted without
 a PostgreSQL server: retention_cutoff() turns "now minus N days" into an
-instant, and partition_expired() says whether a partition upper bound is wholly
-older than that instant.
+instant, partition_expired() says whether one partition upper bound is wholly
+older than that instant, and plan_partitions() turns a list of (name, bound)
+pairs into the exact drop/trim lists the task then executes.  PostgreSQL is
+only the executor and an extra authoritative check, never the only place the
+retention rule can be verified.
 """
 from __future__ import annotations
 
@@ -43,6 +46,31 @@ def partition_upper_bound(bound: str | None) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def plan_partitions(
+    partitions: list[tuple[str, str | datetime | None]], cutoff: datetime
+) -> dict[str, list[str]]:
+    """Return {"drop": [...], "trim": [...]} without touching a database.
+
+    A whole partition is dropped only when its upper bound is at or before the
+    cut-off; the default and any non-monthly table are always trimmed row by
+    row, because dropping them would remove data newer than the cut-off.
+    Running the plan again against the remaining partitions yields no drop,
+    which is what makes the purge idempotent.
+    """
+    drop: list[str] = []
+    trim: list[str] = []
+    for name, bound in partitions:
+        if name == DEFAULT_PARTITION or not _SAFE_NAME.match(name):
+            trim.append(name)
+            continue
+        upper = bound if isinstance(bound, datetime) else partition_upper_bound(bound)
+        if partition_expired(upper, cutoff):
+            drop.append(name)
+        else:
+            trim.append(name)
+    return {"drop": drop, "trim": trim}
+
+
 def list_partitions(session: Session) -> list[tuple[str, str | None]]:
     rows = session.execute(
         text(
@@ -68,24 +96,19 @@ def purge_old_events(
     """Drop partitions wholly older than the cutoff; trim the rest."""
     now = now or datetime.now(timezone.utc)
     cutoff = retention_cutoff(now, retention_days)
-    dropped: list[str] = []
-    deleted = 0
-    for name, bound in list_partitions(session):
-        if name == DEFAULT_PARTITION or not _SAFE_NAME.match(name):
-            result = session.execute(
-                text(f'DELETE FROM "{name}" WHERE occurred_at < :cutoff'),
-                {"cutoff": cutoff},
-            )
-            deleted += max(result.rowcount, 0)
+    plan = plan_partitions(list_partitions(session), cutoff)
+    for name in plan["drop"]:
+        if not _SAFE_NAME.match(name):
             continue
-        if partition_expired(partition_upper_bound(bound), cutoff):
-            session.execute(text(f'DROP TABLE IF EXISTS "{name}"'))
-            dropped.append(name)
-        else:
-            result = session.execute(
-                text(f'DELETE FROM "{name}" WHERE occurred_at < :cutoff'),
-                {"cutoff": cutoff},
-            )
-            deleted += max(result.rowcount, 0)
+        session.execute(text(f'DROP TABLE IF EXISTS "{name}"'))
+    deleted = 0
+    for name in plan["trim"]:
+        if name != DEFAULT_PARTITION and not _SAFE_NAME.match(name):
+            continue
+        result = session.execute(
+            text(f'DELETE FROM "{name}" WHERE occurred_at < :cutoff'),
+            {"cutoff": cutoff},
+        )
+        deleted += max(result.rowcount, 0)
     session.commit()
-    return {"cutoff": cutoff.isoformat(), "dropped": dropped, "deleted_rows": deleted}
+    return {"cutoff": cutoff.isoformat(), "dropped": plan["drop"], "deleted_rows": deleted}

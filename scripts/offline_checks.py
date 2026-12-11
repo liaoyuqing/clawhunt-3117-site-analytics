@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,15 @@ def model_columns(source: str) -> set[str]:
 
 
 def main() -> int:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from sqlalchemy import create_engine
+    from sqlalchemy import inspect as sqla_inspect
+
+    from app.models import Base
+    from app.services.visitor import visitor_id
+    from app.tasks.purge_old_events import plan_partitions
+
     migration = read("alembic/versions/20261211_0001_site_analytics.py")
     models = read("app/models.py")
     events = read("app/services/events.py")
@@ -200,9 +210,11 @@ def main() -> int:
     check("no third-party analytics SDK is referenced", hits == [], ", ".join(hits))
     requirements = read("requirements.txt")
     check(
-        "Redis dependency and env URL are declared",
+        "Redis and AES-GCM dependencies plus the env wrapping key are declared",
         "redis==" in requirements.lower()
+        and "cryptography==" in requirements.lower()
         and "redis_url" in config
+        and "salt_at_rest_key" in config
         and "VISITOR_SALT_SECRET" not in config,
     )
     check(
@@ -214,6 +226,94 @@ def main() -> int:
         "real PG purge test drops an expired partition and reruns idempotently",
         "site_analytics_event_202505" in purge_test
         and "PURGE_IDEMPOTENT" in purge_test,
+    )
+
+    # AC2 without PostgreSQL: the migration text, the ORM metadata and the
+    # visitor hash are all verifiable in a clean, offline interpreter.
+    ddl_banned = re.compile(
+        r"^\s*(ip|ip_address|remote_addr|client_ip|user_agent|ua)\s+"
+        r"(uuid|text|varchar|inet|citext)",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    check(
+        "migration DDL never declares an IP or user-agent column",
+        not ddl_banned.search(migration),
+        str(ddl_banned.findall(migration)),
+    )
+    check(
+        "migration names and creates monthly site_analytics_event_YYYYMM children",
+        "site_analytics_event_" in migration
+        and "to_char(start_date, 'YYYYMM')" in migration
+        and "site_analytics_event_%s%s PARTITION OF site_analytics_event" in migration,
+    )
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    orm_columns = [
+        column["name"]
+        for column in sqla_inspect(engine).get_columns("site_analytics_event")
+    ]
+    engine.dispose()
+    check(
+        "ORM create_all yields exactly 17 columns with no IP or user-agent field",
+        len(orm_columns) == 17
+        and "visitor_id" in orm_columns
+        and not any(banned.search(name) for name in orm_columns),
+        str(orm_columns),
+    )
+    day_one = "a" * 32
+    day_two = "b" * 32
+    first = visitor_id("198.51.100.7", "Browser/Offline", day_one)
+    check(
+        "visitor id is 32 lowercase hex and stable within one daily salt",
+        re.fullmatch(r"[0-9a-f]{32}", first) is not None
+        and visitor_id("198.51.100.7", "Browser/Offline", day_one) == first,
+        first,
+    )
+    check(
+        "visitor id changes when the daily salt rotates, with the same IP and UA",
+        visitor_id("198.51.100.7", "Browser/Offline", day_two) != first,
+    )
+    check(
+        "Redis salt is stored as an AES-GCM envelope, never as plaintext",
+        "AESGCM" in visitor
+        and "SALT_CIPHER_PREFIX" in visitor
+        and "self._cipher.encrypt(candidate)" in visitor
+        and "require_salt_at_rest_key" in visitor,
+    )
+    check(
+        "referrer is reduced to a hostname and utm values are allowlisted",
+        "def referrer_domain(" in events
+        and "allowed_domains" in events
+        and "IPV4.match(host)" in events
+        and "UTM_ALIASES" in events
+        and "UTM_VALUE" in events
+        and "referrer_allowlist" in collect
+        and "dropped[\"referrer\"]" in collect,
+    )
+    cutoff = datetime(2026, 6, 14, tzinfo=timezone.utc)
+    expired = "FOR VALUES FROM ('2025-05-01 00:00:00+00') TO ('2025-06-01 00:00:00+00')"
+    recent = "FOR VALUES FROM ('2026-07-01 00:00:00+00') TO ('2026-08-01 00:00:00+00')"
+    plan = plan_partitions(
+        [
+            ("site_analytics_event_202505", expired),
+            ("site_analytics_event_202607", recent),
+            ("site_analytics_event_default", None),
+        ],
+        cutoff,
+    )
+    second = plan_partitions([("site_analytics_event_202607", recent)], cutoff)
+    check(
+        "purge decision is a pure function: drop expired, trim recent, idempotent",
+        plan["drop"] == ["site_analytics_event_202505"]
+        and plan["trim"] == ["site_analytics_event_202607", "site_analytics_event_default"]
+        and second["drop"] == [],
+        str(plan),
+    )
+    check(
+        "offline entrypoint and PG skip path are present",
+        "OFFLINE VERIFY OK" in read("scripts/verify_offline.py")
+        and "return 0" in read("scripts/pg_schema_check.py")
+        and "TEST_DATABASE_URL is not set" in read("scripts/pg_schema_check.py"),
     )
 
     for name, ok, detail in RESULTS:

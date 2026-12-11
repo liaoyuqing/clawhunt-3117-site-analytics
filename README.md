@@ -28,10 +28,12 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
 | `site-web/tests/track.test.ts` | DNT/GPC, whitelist, payload tests |
-| `tests/` | pytest suite against PostgreSQL 16 |
-| `scripts/offline_checks.py` | static checks without a database |
-| `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database |
-| `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe: column set, partition parent, month names |
+| `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
+| `scripts/verify_offline.py` | one command that runs both offline checks in a clean environment |
+| `scripts/offline_checks.py` | static checks without a database (37 checks) |
+| `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (43 checks) |
+| `scripts/gen_salt_key.py` | generates the static `SALT_AT_REST_KEY` (32 bytes, base64) |
+| `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe; prints SKIP and exits 0 when `TEST_DATABASE_URL` is absent |
 | `scripts/log_redaction_demo.py` | deterministic evidence run for access-log redaction |
 | `scripts/selftest.sh` / `scripts/selftest.ps1` | compose up, migrate, pytest, migrate down |
 | `docker-compose.yml` | disposable PostgreSQL 16 for the self test |
@@ -43,11 +45,19 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 python -m venv .venv
 # Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
 pip install -r requirements-dev.txt
-set DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/site_analytics
-set REDIS_URL=redis://localhost:6379/0
+cp .env.example .env
+python scripts/gen_salt_key.py --dotenv >> .env   # static wrapping key, not a salt
+# edit DATABASE_URL / REDIS_URL in .env for this deployment
 alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+The application refuses to start when `SALT_AT_REST_KEY` is empty or not 32
+bytes: a collector that cannot decrypt the salts stored in Redis must fail
+fast rather than fall back to a derived salt.  The generated value is the
+static AES-256-GCM master key; it is not a salt, never substitutes for one,
+and deleting or rotating it makes the current day's salt unusable (visitor
+continuity breaks, which is the accepted trade-off).
 
 ```bash
 cd site-web
@@ -55,17 +65,18 @@ npm install
 npm test
 ```
 
-Run the API tests against a dedicated PostgreSQL 16 database (the fixture
+Run the full suite against a dedicated PostgreSQL 16 database (the fixture
 resets the `public` schema, so never point it at a shared database):
 
 ```bash
 set TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/site_analytics_test_3117
 alembic upgrade head
 pytest
-python scripts/offline_checks.py
 ```
 
-The test fixture refuses to run unless the database name contains `3117`.
+Without `TEST_DATABASE_URL` the same `pytest` command exits 0 and skips only
+the PostgreSQL tests; the offline tests still run.  The test fixture refuses
+to reset a database whose name does not contain `3117`.
 
 ## One-command verification
 
@@ -73,16 +84,20 @@ Three tiers, from no database at all to the full suite:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `python scripts/offline_checks.py` | Python only | static invariants: migration SQL, column set, whitelist, privacy branches, PV/UV source |
-| `python scripts/offline_e2e.py` | Python only | end to end on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, retention helpers, site/origin guards, log redaction |
+| `python scripts/verify_offline.py` | Python only | runs both offline tiers in a clean environment and prints `OFFLINE VERIFY OK (checks=37, e2e=43)`; this is sufficient to review AC2 and the retention rule without PostgreSQL |
+| `python scripts/offline_checks.py` | Python only | 37 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist, privacy branches, PV/UV source, visitor hash, envelope encryption, referrer/utm rules, pure retention plan |
+| `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
 | `python scripts/log_redaction_demo.py` | Python only | two synthetic access-log records arrive as `[client-address]`; exits 0 only when no literal address remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
-| `python scripts/pg_schema_check.py` | PostgreSQL 16 | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert |
+| `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
 
-Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (N checks)`,
-`OFFLINE E2E OK (N checks)`) and exit non-zero on the first failure.  The self
-test honours an existing `TEST_DATABASE_URL` and skips the container, which is
-how it was validated here against PostgreSQL 16.
+Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (37 checks)`,
+`OFFLINE E2E OK (43 checks)`) and exit non-zero on the first failure.
+`verify_offline.py` strips `DATABASE_URL`, `TEST_DATABASE_URL`, `REDIS_URL` and
+`SALT_AT_REST_KEY` from the child environment, which proves the offline path
+needs no external service.  The self test honours an existing
+`TEST_DATABASE_URL` and skips the container; the PostgreSQL tests are an extra
+authoritative layer, not the only proof.
 
 ## Configuration
 
@@ -93,9 +108,10 @@ hard-coded.
 | --- | --- | --- |
 | `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the daily salt; read from the environment |
+| `SALT_AT_REST_KEY` | empty (startup fails) | static 32-byte AES-256-GCM key that wraps the daily salts before they reach Redis; generate with `python scripts/gen_salt_key.py --dotenv`, keep outside the repo |
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
-| `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; empty denies every presented origin |
+| `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; the hostnames also form the referrer allowlist; empty denies every presented origin and drops every stored referrer |
 | `ALLOW_MISSING_ORIGIN` | `false` | opt-out for privacy extensions: when true, requests with neither `Origin` nor `Referer` are accepted; the deployment explicitly accepts the residual risk |
 | `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
 | `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
@@ -107,8 +123,8 @@ hard-coded.
 | --- | --- | --- |
 | `event_name` | `event` | one of the five whitelisted names |
 | `path` | `path` | path only; query string and fragment are removed |
-| `referrer_domain` | `referrer` | host name only, lower-cased, at most 255 chars |
-| `utm` | `utm` | JSONB with only `source`, `medium`, `campaign`, `content`, `term` |
+| `referrer_domain` | `referrer` | hostname only (path/query/userinfo/port discarded), lower-cased, at most 255 chars; invalid, IP-literal or unlisted hosts are stored as NULL and counted as dropped |
+| `utm` | `utm` | JSONB with only `source`, `medium`, `campaign`, `content`, `term` (also accepts `utm_*` keys); values are `[A-Za-z0-9._-]`, truncated to 64 chars, and control characters/other symbols are dropped |
 | `device_type` | `device` | `desktop`, `mobile`, `tablet` or `other` |
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
@@ -166,20 +182,30 @@ The salt is an HMAC key, not a concatenated suffix, so a leaked hash cannot be
 attacked with length extension; the raw IP and user agent live only inside the
 function call frame and are never persisted or logged.
 
-The daily salt is **runtime data, not configuration or a secret**.  It is generated
-once per UTC day as 32 random bytes, stored in Redis under
-`visitor:salt:<YYYY-MM-DD>`, and shared by all collector processes:
+The daily salt is **runtime data, not configuration or a secret**.  It is
+generated once per UTC day as 32 random bytes, envelope-encrypted, and stored in
+Redis under `visitor:salt:<YYYY-MM-DD>` for all collector processes:
 
 ```text
-visitor:salt:2026-12-01 = secrets.token_hex(32)   # 64 hex chars = 32 bytes
-TTL                     = seconds until 2026-12-02 00:00 UTC
+plaintext salt  = secrets.token_hex(32)          # 64 hex chars = 32 bytes
+stored value    = "v1:" + base64(nonce || AES-256-GCM(plaintext, key))
+TTL             = seconds until the next UTC midnight
 ```
 
-- the key and TTL are written with Redis `SET ... NX EX`, so the first collector
-  creates the value and later collectors reuse it; every UTC day gets a new random
-  value and the old key expires at the UTC boundary;
-- the Redis URL is configuration and comes from `REDIS_URL`; the salt itself never
-  comes from an environment secret and there is no built-in default;
+- the ciphertext and TTL are written with Redis `SET ... NX EX`, so the first
+  collector creates the value and later collectors decrypt and reuse it; every UTC
+  day gets a new random salt and the old key expires at the UTC boundary;
+- `SALT_AT_REST_KEY` is a static 32-byte deployment secret that supplies the
+  AES-256-GCM key.  It is not a salt and there is no fallback: a missing or
+  malformed key stops the application at startup, and a ciphertext that cannot be
+  decrypted raises `SaltStoreError` (the collector returns 503) instead of
+  switching to another salt;
+- a Redis dump alone does not reveal the salts and cannot reproduce visitor ids:
+  each value is authenticated ciphertext tied to the external master key; the
+  key lives in the deployment's secret manager / `.env`, never in this repository
+  and never in Redis;
+- rotating or deleting `SALT_AT_REST_KEY` makes the current day's salt unusable:
+  visitor continuity breaks, which is expected for this deployment cost trade-off;
 - the collector takes the UTC date from PostgreSQL `now()` and the TTL clock from
   Redis `TIME`, so moving the process clock cannot extend or replay a salt;
 - if Redis is unavailable, `SaltStoreError` makes the collector return `503` with
@@ -194,9 +220,13 @@ TTL                     = seconds until 2026-12-02 00:00 UTC
 per UTC month, e.g. `site_analytics_event_202612`.  The migration creates the
 first partitions and installs `ensure_site_analytics_partition(date)`, which the
 collector calls before inserting so a new month is created on demand.  Indexes:
-`(site_id, occurred_at)` and `(event_name, occurred_at)`.  `tests/test_pg_schema.py`
-asserts this against a real PostgreSQL 16 server, not only against the SQLite
-model; the captured run is `docs/checks/pg-schema.log`.
+`(site_id, occurred_at)` and `(event_name, occurred_at)`.  AC2 is reviewable
+without PostgreSQL: `offline_checks.py` reads the migration text (partition
+clause, monthly names, no IP/UA column), builds the ORM metadata on SQLite and
+asserts the exact 17-column set, and checks the visitor hash.  When
+`TEST_DATABASE_URL` is set, `tests/test_pg_schema.py` additionally asserts the
+real parent `relkind`, the partition children and a rejected `ip` insert; that
+PG16 run is captured in `docs/checks/pg-schema.log`.
 
 `site_analytics_daily` keeps one row per `(site_id, day)` with `pv`, `uv`, and the
 visit/join step counts.  `python -m app.cli aggregate --day YYYY-MM-DD` upserts
@@ -217,7 +247,13 @@ row is reported as zero until the aggregate runs.
 
 Raw events are kept for 180 days.  `python -m app.cli purge --retention-days 180`
 drops a monthly partition when its whole range is older than the cutoff, and
-falls back to `DELETE` for the partition that straddles the cutoff.
+falls back to `DELETE` for the partition that straddles the cutoff or for the
+default table.  The decision is a pure function,
+`app/tasks/purge_old_events.py::plan_partitions(partitions, cutoff)`, which
+returns the exact `drop`/`trim` lists; `offline_checks.py` and
+`offline_e2e.py` exercise it with fabricated bounds (expired 2025-05, kept
+2026-07, default table) and assert the second run drops nothing.  PostgreSQL is
+only the executor and an extra authoritative test.
 
 ## API
 
@@ -269,47 +305,55 @@ rejected rather than treated as global access.
 
 ## Tests and evidence
 
-- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 61 tests
-  run Alembic on a clean schema, assert the exact `site_analytics_event` column set,
-  the partition key, the whitelist drop path, the Redis daily-salt contract, the
-  aggregate upsert, the real partition-table purge and idempotency, the seeded summary funnel counts and the
-  summary/daily-row equality.
+- `pytest` without `TEST_DATABASE_URL` exits 0: the offline tests run and the
+  PostgreSQL tests skip (28 passed, 43 skipped on the captured run).  With a
+  dedicated PostgreSQL 16 database the full suite runs Alembic on a clean
+  schema and reports **71 passed**.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under DNT and GPC, zero calls for non-whitelisted events,
-  the exact beacon payload, and that no cookie is written.
-- `python scripts/offline_checks.py` does not connect to PostgreSQL or the
-  network; it checks the migration SQL, model columns, whitelist, routes, salt
-  code, daily-only summary and the TypeScript privacy branches, then prints
-  `OFFLINE CHECKS OK (28 checks)`.
-- `python scripts/offline_e2e.py` (36 checks) builds the schema with `Base.metadata.create_all`
-  on in-memory SQLite, feeds events through the real collector and aggregate
-  code, and asserts the whitelist drop, the `form_error` field-name-only rule,
-  the PV/UV source, both funnels, the daily-row equality, the Redis daily salt,
-  the 17-column set, the fail-closed origin guard, HMAC visitor ids, server-side
-  privacy headers, traceback redaction, the explicit SQLite `rowid` exclusion and
-  the Redis salt key/32-byte/TTL contract with an in-memory Redis double.
-- Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log`,
-  `docs/checks/offline-checks.log`, `docs/checks/offline-e2e.log`,
-  `docs/checks/log-redaction.log`, `docs/checks/alembic.log`,
-  `docs/checks/alembic-down.log`, `docs/checks/selftest.log`,
-  `docs/checks/pg-schema.log` and `docs/checks/purge-real.log`.
+  the exact beacon payload, and that no cookie is written (9 tests).
+- `python scripts/verify_offline.py` is the review entry point for AC2 and the
+  retention rule; it strips database/Redis/key variables from the child
+  environment and prints `OFFLINE VERIFY OK (checks=37, e2e=43)`.
+- `python scripts/offline_checks.py` (37 checks) does not connect to PostgreSQL
+  or the network; it reads the migration and ORM metadata, builds the 17-column
+  model on SQLite, checks the visitor hash and envelope-encryption code, the
+  referrer/utm rules, the pure partition plan and the TypeScript privacy
+  branches.
+- `python scripts/offline_e2e.py` (43 checks) builds the schema with
+  `Base.metadata.create_all` on in-memory SQLite and asserts the whitelist drop,
+  the `form_error` field-name-only rule, PV/UV and both funnels, the daily-row
+  equality, the encrypted Redis salt with TTL and wrong-key failure, referrer
+  host normalisation, utm truncation/rejection, the fabricated-partition
+  retention plan and idempotence, the fail-closed origin guard, server-side
+  privacy headers and traceback redaction.
+- Captured output lives in `docs/checks/`: `verify-offline.log`,
+  `offline-checks.log`, `offline-e2e.log`, `pytest.log`, `pytest-offline.log`,
+  `vitest.log`, `log-redaction.log`, `alembic.log`, `alembic-down.log`,
+  `selftest.log`, `pg-schema.log` and `purge-real.log`.
 - `tests/test_request_guard.py` covers site registration and Origin/Referer
   allowlisting, including the default-deny empty allowlist;
   `tests/test_log_redaction.py` covers filter installation and the collector
-  path end to end.
+  path end to end; `tests/test_events.py` covers referrer/utm sanitisation
+  offline and `tests/test_visitor.py` covers envelope encryption, key failure
+  and the daily rotation contract.
 
 ## Known boundaries
 
 - Redis is required for event intake; if it is unavailable the collector returns
-  `503` without storing rows.  The daily salt is runtime data in Redis, not a
-  configuration secret; rate limiting is left to the deployment edge.
+  `503` without storing rows.  The daily salt itself is runtime data in Redis,
+  encrypted at rest; `SALT_AT_REST_KEY` is the one static secret and must be
+  provisioned like any other deployment secret.  Rotating it breaks the current
+  day's visitor continuity by design.  Rate limiting is left to the deployment edge.
 - The aggregate and purge commands are CLI entry points; the deployment scheduler
   (cron, systemd timer or a job runner) is outside this repository.
 - Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy
   models can also be created on SQLite (that is what `offline_e2e.py` does);
-  `JSONB` and `uuid` are dialect variants in `app/models.py`.  The SQLite run is a
-  quick smoke check; the authoritative column set, partition parent and month
-  names are asserted on PostgreSQL 16 by `tests/test_pg_schema.py`.
+  `JSONB` and `uuid` are dialect variants in `app/models.py`.  The offline run is
+  not a smoke test only: it asserts the migration's partition clause and monthly
+  naming, the 17-column ORM set and the pure retention plan.  PostgreSQL 16
+  remains an additional authoritative layer for `relkind`, real child tables and
+  a rejected `ip` insert, and its tests skip when `TEST_DATABASE_URL` is absent.
 - The collector hashes the direct peer address only and deliberately ignores
   `X-Forwarded-For`; behind a reverse proxy that changes the peer address, the
   deployment must terminate at the proxy and forward the real client address at

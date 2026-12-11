@@ -9,8 +9,10 @@ Base.metadata.create_all, feeds events through the real intake function
 boundaries.
 
 Partitioning is not part of the ORM metadata on purpose: it is created by the
-Alembic migration only, so create_all() yields a plain table and the retention
-rule is asserted on the pure helpers instead of pg_inherits.
+Alembic migration only, so create_all() yields a plain table.  The retention
+rule is asserted on plan_partitions() with fabricated partition bounds, so the
+drop/keep decision and its idempotence are proven without PostgreSQL; the
+PG16 purge test is an additional authoritative check, not the only one.
 
 Run from the repository root: python scripts/offline_e2e.py
 """
@@ -39,7 +41,12 @@ from app.config import Settings  # noqa: E402
 from app.logging_redaction import RedactClientAddresses  # noqa: E402
 from app.models import Base, SiteAnalyticsDaily, SiteAnalyticsEvent  # noqa: E402
 from app.services.privacy import privacy_opt_out  # noqa: E402
-from app.services.events import clean_path, normalize_event  # noqa: E402
+from app.services.events import (  # noqa: E402
+    clean_path,
+    clean_utm,
+    normalize_event,
+    referrer_domain,
+)
 from app.services.request_guard import (  # noqa: E402
     UnregisteredSite,
     origin_is_allowed,
@@ -50,6 +57,7 @@ from app.services.visitor import (  # noqa: E402
     InMemorySaltStore,
     RedisSaltStore,
     SALT_KEY_PREFIX,
+    SaltCipher,
     SaltStoreError,
     visitor_id,
 )
@@ -57,6 +65,7 @@ from app.tasks.aggregate_daily import aggregate_day  # noqa: E402
 from app.tasks.purge_old_events import (  # noqa: E402
     partition_expired,
     partition_upper_bound,
+    plan_partitions,
     retention_cutoff,
 )
 
@@ -67,6 +76,8 @@ DAY = date(2026, 12, 1)
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 PROBE_AT = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 SALT = "e2e-salt-2026-12-01"
+# Test-only wrapping key (32 bytes as 64 hex characters); never a real key.
+TEST_KEY = "11" * 32
 BANNED = re.compile(r"(^|_)(ip|ip_address|remote_addr|client_ip|user_agent|ua)($|_)")
 EXPECTED_COLUMNS = {
     "id", "org_id", "site_id", "event_name", "visitor_id", "path",
@@ -210,6 +221,27 @@ def main() -> int:
               f"{clean.path} {clean.referrer_domain} {clean.utm} {clean.device_type}")
         check("query strings never reach the path column",
               clean_path("/a?b=1") == "/a" and clean_path("") == "/")
+        check("referrer keeps only the hostname, not userinfo, port or query",
+              referrer_domain("https://user:pw@news.example.com:8443/a?b=1#x")
+              == "news.example.com"
+              and referrer_domain("news.example.com/a?b=1") == "news.example.com"
+              and "?" not in str(clean.referrer_domain))
+        check("invalid, IP-literal or unlisted referrers are dropped to empty",
+              referrer_domain("javascript:alert(1)") is None
+              and referrer_domain("http://192.0.2.5/x") is None
+              and referrer_domain(
+                  "https://news.example.com/a", frozenset({"site.example.com"})
+              ) is None)
+        check("utm keeps allowlisted keys, truncates to 64 characters",
+              clean_utm({
+                  "utm_source": "a" * 90,
+                  "utm_medium": "cpc",
+                  "utm_campaign": "<script>",
+                  "bogus": "drop-me",
+              }) == {"source": "a" * 64, "medium": "cpc"})
+        check("utm control characters and unsafe symbols are rejected",
+              clean_utm({"utm_source": "bad\x00value"}) == {}
+              and clean_utm({"utm_source": "ok-value_1.2"}) == {"source": "ok-value_1.2"})
 
         first = visitor_id("192.0.2.1", "Browser/A", SALT)
         check("visitor id is a stable 32 hex hash of ip, ua and salt",
@@ -237,14 +269,26 @@ def main() -> int:
         check("daily salt rotates on the next UTC day",
               salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
         redis = _FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
-        redis_salt = RedisSaltStore(redis).get_or_create(DAY)
+        cipher = SaltCipher(bytes.fromhex(TEST_KEY))
+        redis_salt = RedisSaltStore(redis, cipher).get_or_create(DAY)
         key = SALT_KEY_PREFIX + DAY.isoformat()
-        check("Redis stores the salt with TTL to the next UTC midnight",
-              redis.values[key] == redis_salt
+        stored = redis.values[key]
+        check("Redis stores an AES-GCM envelope with TTL to the next UTC midnight",
+              stored.startswith("v1:")
+              and stored != redis_salt
+              and cipher.decrypt(stored) == redis_salt
               and redis.set_calls[0]["ex"] == 43200
-              and redis.set_calls[0]["nx"] is True)
+              and redis.set_calls[0]["nx"] is True,
+              stored[:12])
         try:
-            RedisSaltStore(_DownRedis()).get_or_create(DAY)
+            SaltCipher(b"\x22" * 32).decrypt(stored)
+            wrong_key_rejected = False
+        except SaltStoreError:
+            wrong_key_rejected = True
+        check("a Redis dump cannot be decrypted without SALT_AT_REST_KEY",
+              wrong_key_rejected and redis_salt not in stored)
+        try:
+            RedisSaltStore(_DownRedis(), cipher).get_or_create(DAY)
             redis_failed = False
         except SaltStoreError:
             redis_failed = True
@@ -398,6 +442,23 @@ def main() -> int:
               and partition_expired(
                   partition_upper_bound(bound.replace("2026-07-01", "2026-06-01")), cutoff
               ) is True)
+        fake = [
+            ("site_analytics_event_202505",
+             "FOR VALUES FROM ('2025-05-01 00:00:00+00') TO ('2025-06-01 00:00:00+00')"),
+            ("site_analytics_event_202607",
+             "FOR VALUES FROM ('2026-07-01 00:00:00+00') TO ('2026-08-01 00:00:00+00')"),
+            ("site_analytics_event_default", None),
+        ]
+        plan = plan_partitions(fake, cutoff)
+        check("offline retention plan drops only the expired partition",
+              plan["drop"] == ["site_analytics_event_202505"]
+              and plan["trim"] == [
+                  "site_analytics_event_202607",
+                  "site_analytics_event_default",
+              ],
+              str(plan))
+        check("retention plan is idempotent when run again on the rest",
+              plan_partitions([fake[1]], cutoff)["drop"] == [])
 
     for name, ok, detail in RESULTS:
         print(f"[ok] {name}" if ok else f"[fail] {name} {detail}".rstrip())

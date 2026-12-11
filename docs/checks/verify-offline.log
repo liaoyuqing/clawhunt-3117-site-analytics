@@ -1,0 +1,83 @@
+[ok] migration declares PARTITION BY RANGE (occurred_at)
+[ok] migration creates site_analytics_daily with its unique key
+[ok] migration defines the monthly partition helper
+[ok] ORM columns contain no raw IP or user-agent field
+[ok] event whitelist and step whitelists are declared
+[ok] form_error keeps only an allowlisted field name
+[ok] collect route enforces DNT and Sec-GPC server-side
+[ok] summary route requires analytics:read and a site scope
+[ok] daily salt is per-day runtime data stored in Redis
+[ok] visitor id is HMAC-SHA256 keyed by the daily salt
+[ok] log redaction also covers exception tracebacks
+[ok] purge drops whole partitions before deleting rows
+[ok] CLI exposes aggregate and purge commands
+[ok] daily UV counts distinct page_view visitors only
+[ok] summary trend UV comes from the daily UV column
+[ok] track honours DNT and GPC before sending
+[ok] track uses sendBeacon with a fetch keepalive fallback
+[ok] track never reads or writes a cookie
+[ok] summary reads site_analytics_daily and never raw events
+[ok] collector reads the Redis daily salt and fails closed on outage
+[ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
+[ok] collector refuses unregistered sites and unlisted origins
+[ok] site registry and origin allowlist are configuration, not constants
+[ok] startup installs log redaction for client addresses
+[ok] no third-party analytics SDK is referenced
+[ok] Redis and AES-GCM dependencies plus the env wrapping key are declared
+[ok] offline_e2e imports the purge task and visitor store
+[ok] real PG purge test drops an expired partition and reruns idempotently
+[ok] migration DDL never declares an IP or user-agent column
+[ok] migration names and creates monthly site_analytics_event_YYYYMM children
+[ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
+[ok] visitor id is 32 lowercase hex and stable within one daily salt
+[ok] visitor id changes when the daily salt rotates, with the same IP and UA
+[ok] Redis salt is stored as an AES-GCM envelope, never as plaintext
+[ok] referrer is reduced to a hostname and utm values are allowlisted
+[ok] purge decision is a pure function: drop expired, trim recent, idempotent
+[ok] offline entrypoint and PG skip path are present
+OFFLINE CHECKS OK (37 checks)
+[ok] SQLite quick check excludes the implicit rowid column
+[ok] event table exposes exactly the 17 documented columns
+[ok] event table has no raw IP or full user-agent column
+[ok] daily table keeps a unique key on (site_id, day)
+[ok] non-whitelisted events and steps are dropped before insert
+[ok] form_error stores the field name and never the field value
+[ok] payload is sanitised before storage
+[ok] query strings never reach the path column
+[ok] referrer keeps only the hostname, not userinfo, port or query
+[ok] invalid, IP-literal or unlisted referrers are dropped to empty
+[ok] utm keeps allowlisted keys, truncates to 64 characters
+[ok] utm control characters and unsafe symbols are rejected
+[ok] visitor id is a stable 32 hex hash of ip, ua and salt
+[ok] visitor id is HMAC-SHA256 keyed by the daily salt
+[ok] visitor id changes when only the salt rotates
+[ok] daily salt is a 32-byte random value stable within one UTC day
+[ok] daily salt rotates on the next UTC day
+[ok] Redis stores an AES-GCM envelope with TTL to the next UTC midnight
+[ok] a Redis dump cannot be decrypted without SALT_AT_REST_KEY
+[ok] Redis outage raises SaltStoreError instead of switching salt
+[ok] server-side privacy signals are parsed independently
+[ok] registered site ids are required, the default stays accepted
+[ok] unregistered or malformed site ids are refused before storage
+[ok] origin allowlist fails closed on missing headers
+[ok] an empty origin allowlist denies every present origin
+[ok] log records redact client addresses and X-Forwarded-For
+[ok] traceback text is redacted too
+[ok] aggregate_day writes one row per site
+[ok] UV counts only visitors that produced a page_view
+[ok] page-view metrics and the visit funnel stay separate
+[ok] visit funnel counts follow the seeded steps
+[ok] join funnel counts follow the seeded steps
+[ok] the daily upsert is idempotent
+[ok] summary trend equals the daily row, not raw events
+[ok] summary keeps the two funnels apart
+[ok] summary funnel counts equal the daily row columns
+[ok] visit funnel is 3 steps and join funnel is 4 steps
+[ok] summary ignores raw events added after the daily aggregate
+[ok] empty days are filled with zeros
+[ok] retention keeps 180 days and rejects a zero window
+[ok] partition bound parsing drives the drop-or-trim decision
+[ok] offline retention plan drops only the expired partition
+[ok] retention plan is idempotent when run again on the rest
+OFFLINE E2E OK (43 checks)
+OFFLINE VERIFY OK (checks=37, e2e=43)

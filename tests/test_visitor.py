@@ -1,4 +1,4 @@
-"""Anonymous visitor hash and the Redis-backed daily salt."""
+"""Anonymous visitor hash and the envelope-encrypted Redis daily salt."""
 from __future__ import annotations
 
 import hashlib
@@ -10,16 +10,19 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 import app.services.visitor as visitor_module
+from app.config import ConfigError, get_settings, require_salt_at_rest_key
 from app.services.visitor import (
     InMemorySaltStore,
     RedisSaltStore,
     SALT_KEY_PREFIX,
+    SaltCipher,
     SaltStoreError,
     mask,
     visitor_id,
 )
 
 DAY = date(2026, 12, 1)
+TEST_KEY = b"\x11" * 32
 
 
 class FakeRedis:
@@ -73,13 +76,18 @@ def test_in_memory_store_reuses_one_salt_per_utc_day():
     assert len(bytes.fromhex(first)) == 32
 
 
-def test_redis_store_writes_a_random_32_byte_salt_with_midnight_ttl():
+def test_redis_store_writes_an_encrypted_envelope_not_the_salt():
     now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     redis = FakeRedis(now)
-    store = RedisSaltStore(redis)
+    cipher = SaltCipher(TEST_KEY)
+    store = RedisSaltStore(redis, cipher)
     salt = store.get_or_create(DAY)
     key = SALT_KEY_PREFIX + DAY.isoformat()
-    assert redis.values[key] == salt
+    raw = redis.values[key]
+    assert raw != salt
+    assert raw.startswith("v1:")
+    assert salt not in raw
+    assert cipher.decrypt(raw) == salt
     assert len(salt) == 64 and len(bytes.fromhex(salt)) == 32
     assert redis.set_calls[0]["nx"] is True
     assert redis.set_calls[0]["ex"] == 43200
@@ -87,23 +95,47 @@ def test_redis_store_writes_a_random_32_byte_salt_with_midnight_ttl():
     assert len(redis.set_calls) == 1
 
 
+def test_redis_dump_cannot_be_decrypted_without_the_master_key():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    RedisSaltStore(redis, SaltCipher(TEST_KEY)).get_or_create(DAY)
+    raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
+    with pytest.raises(SaltStoreError, match="cannot be decrypted"):
+        SaltCipher(b"\x22" * 32).decrypt(raw)
+    with pytest.raises(SaltStoreError, match="not an encrypted envelope"):
+        SaltCipher(TEST_KEY).decrypt("plaintext-salt")
+
+
+def test_a_missing_or_short_master_key_is_refused(monkeypatch):
+    with pytest.raises(ConfigError, match="exactly 32 bytes"):
+        SaltCipher(b"short")
+    monkeypatch.setenv("SALT_AT_REST_KEY", "")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ConfigError, match="SALT_AT_REST_KEY is required"):
+            require_salt_at_rest_key()
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
 def test_redis_ttl_is_at_least_one_second_at_the_utc_boundary():
     now = datetime(2026, 12, 1, 23, 59, 59, 500000, tzinfo=timezone.utc)
     redis = FakeRedis(now)
-    RedisSaltStore(redis).get_or_create(DAY)
+    RedisSaltStore(redis, SaltCipher(TEST_KEY)).get_or_create(DAY)
     assert redis.set_calls[0]["ex"] == 1
 
 
-def test_redis_store_reuses_an_existing_salt_without_writing():
+def test_redis_store_reuses_an_existing_envelope_without_writing():
     redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
-    redis.values[SALT_KEY_PREFIX + DAY.isoformat()] = "already-stored"
-    assert RedisSaltStore(redis).get_or_create(DAY) == "already-stored"
+    cipher = SaltCipher(TEST_KEY)
+    redis.values[SALT_KEY_PREFIX + DAY.isoformat()] = cipher.encrypt("already-stored")
+    assert RedisSaltStore(redis, cipher).get_or_create(DAY) == "already-stored"
     assert redis.set_calls == []
 
 
 def test_redis_unavailable_raises_instead_of_switching_salt():
     with pytest.raises(SaltStoreError, match="Redis salt store unavailable"):
-        RedisSaltStore(DownRedis()).get_or_create(DAY)
+        RedisSaltStore(DownRedis(), SaltCipher(TEST_KEY)).get_or_create(DAY)
 
 
 def test_salt_is_runtime_redis_data_never_an_env_secret():
@@ -113,6 +145,8 @@ def test_salt_is_runtime_redis_data_never_an_env_secret():
     assert "visitor:salt:" in source
     assert "secrets.token_hex(SALT_BYTES)" in source
     assert "nx=True" in source and "ex=ttl" in source
+    assert "AESGCM" in source and "SALT_CIPHER_PREFIX" in source
+    assert "require_salt_at_rest_key" in source
     assert "SaltStoreError" in source
 
 

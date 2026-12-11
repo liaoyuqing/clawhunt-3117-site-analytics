@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Header, Request, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import get_session
 from app.services.events import normalize_event
 from app.services.privacy import privacy_opt_out
@@ -16,6 +17,7 @@ from app.services.partitions import ensure_partition
 from app.services.request_guard import (
     UnregisteredSite,
     origin_is_allowed,
+    origin_allowlist,
     request_origin,
     request_site_id,
 )
@@ -33,6 +35,16 @@ router = APIRouter(prefix="/api/site", tags=["collect"])
 def _server_now(session: Session) -> datetime:
     """Authoritative UTC clock from PostgreSQL, not the process clock."""
     return session.execute(text("SELECT now()")).scalar_one()
+
+
+def referrer_allowlist(settings: Settings) -> frozenset[str]:
+    """Hostnames from ALLOWED_ORIGINS, used to vet stored referrers."""
+    hosts: set[str] = set()
+    for origin in origin_allowlist(settings):
+        parsed = urlsplit(origin)
+        if parsed.hostname:
+            hosts.add(parsed.hostname.lower())
+    return frozenset(hosts)
 
 
 @router.post("/collect", status_code=204)
@@ -77,9 +89,12 @@ def collect_events(
     # direct peer address, so a spoofed header cannot merge or split visitors.
     visitor = visitor_id(ip_value, ua_value, salt)
     ensure_partition(session, now.date())
+    dropped = {"events": 0, "referrer": 0, "utm": 0}
     stored = 0
+    allowed_domains = referrer_allowlist(settings)
     for item in limited:
         if not isinstance(item, dict):
+            dropped["events"] += 1
             continue
         row = normalize_event(
             item,
@@ -87,12 +102,22 @@ def collect_events(
             org_id=None,
             visitor=visitor,
             occurred_at=now,
+            allowed_domains=allowed_domains,
+            dropped=dropped,
         )
         if row is None:
+            dropped["events"] += 1
             continue
         session.add(row)
         stored += 1
     if stored:
         session.commit()
-    logger.info("collect stored=%s received=%s", stored, len(limited))
+    logger.info(
+        "collect stored=%s received=%s dropped_events=%s referrer_dropped=%s utm_dropped=%s",
+        stored,
+        len(limited),
+        dropped["events"],
+        dropped["referrer"],
+        dropped["utm"],
+    )
     return Response(status_code=204)
