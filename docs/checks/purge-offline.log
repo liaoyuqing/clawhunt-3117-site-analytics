@@ -1,0 +1,10 @@
+COMMAND: python -m pytest tests/test_purge_offline.py -q -rA
+ENV: TEST_DATABASE_URL unset; SALT_AT_REST_KEY=<redacted>
+
+...                                                                      [100%]
+=================================== PASSES ====================================
+=========================== short test summary info ===========================
+PASSED tests/test_purge_offline.py::test_purge_plan_drops_whole_partition_older_than_cutoff
+PASSED tests/test_purge_offline.py::test_purge_plan_trims_partition_straddling_cutoff
+PASSED tests/test_purge_offline.py::test_purge_plan_is_idempotent_on_remaining_partitions
+3 passed in 0.02s

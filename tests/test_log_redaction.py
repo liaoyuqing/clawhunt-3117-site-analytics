@@ -68,6 +68,6 @@ def test_collect_does_not_store_or_log_the_forwarded_for(client, engine, caplog)
         row = conn.execute(
             text("SELECT visitor_id, path FROM site_analytics_event")
         ).one()
-    assert CLIENT_IP not in row.visitor_id
+    assert CLIENT_IP not in str(row.visitor_id)
     assert CLIENT_IP not in caplog.text
     assert FORWARDED_IP not in caplog.text

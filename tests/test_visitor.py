@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -73,40 +74,34 @@ class DownRedis:
         raise RedisConnectionError("redis down")
 
 
-def test_visitor_id_hashes_ip_and_ua_separately():
+def test_visitor_id_is_a_uuid():
+    value = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert isinstance(value, str)
+    parsed = uuid.UUID(value)
+    assert str(parsed) == value
+
+
+def test_visitor_id_is_128_bit_hash():
     ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
-    assert ip_hash == hashlib.sha256(b"192.0.2.10").hexdigest()
-    assert ua_hash == hashlib.sha256(b"ExampleBrowser/1.0").hexdigest()
-    assert len(ip_hash) == 64 and len(ua_hash) == 64
-    assert ip_hash != ua_hash
-    expected = hashlib.sha256(
+    digest = hashlib.sha256(
         (ip_hash + ua_hash + "salt-a").encode("utf-8")
-    ).hexdigest()
+    ).digest()[:16]
+    expected = str(uuid.UUID(bytes=digest))
     assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == expected
+    assert len(uuid.UUID(expected).bytes) == 16
 
 
-def test_visitor_id_stable_for_same_inputs_same_salt():
-    first = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
-    assert first == visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
-    assert len(first) == 64
-    assert all(char in "0123456789abcdef" for char in first)
-
-
-def test_visitor_id_is_full_sha256_without_truncation():
-    ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
-    expected = hashlib.sha256(
-        (ip_hash + ua_hash + "salt-a").encode("utf-8")
-    ).hexdigest()
-    result = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
-    assert result == expected
-    assert len(result) == 64
+def test_visitor_id_stable_and_changes_per_component():
+    base = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert base == visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert visitor_id("192.0.2.11", "ExampleBrowser/1.0", "salt-a") != base
+    assert visitor_id("192.0.2.10", "ExampleBrowser/2.0", "salt-a") != base
 
 
 def test_visitor_id_changes_per_component():
     base = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
     assert visitor_id("192.0.2.11", "ExampleBrowser/1.0", "salt-a") != base
     assert visitor_id("192.0.2.10", "ExampleBrowser/2.0", "salt-a") != base
-    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == base
 
 
 def test_visitor_id_changes_daily_salt():

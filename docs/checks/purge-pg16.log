@@ -3,6 +3,7 @@ INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade  -> 20261211_0001, site analytics event (monthly partitions) and daily aggregate
 INFO  [alembic.runtime.migration] Running upgrade 20261211_0001 -> 20261212_0002, Retention audit table, independent of the 180-day event retention
 INFO  [alembic.runtime.migration] Running upgrade 20261212_0002 -> 20261212_0003, Store the full SHA-256 visitor id (64 hex characters)
+INFO  [alembic.runtime.migration] Running upgrade 20261212_0003 -> 20261212_0004, Store visitor_id as a UUID (128-bit SHA-256 prefix)
 ..PURGE_EXPIRED_PARTITION=site_analytics_event_202505
 PURGE_DROPPED=site_analytics_event_202505
 PURGE_RECENT_ROWS=1
@@ -10,4 +11,4 @@ PURGE_SECOND_DELETED=0
 PURGE_AUDIT_ROWS=1
 PURGE_IDEMPOTENT=yes
 .
-4 passed in 5.63s
+4 passed in 5.73s

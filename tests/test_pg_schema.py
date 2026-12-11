@@ -76,15 +76,16 @@ def test_pg_rejects_an_insert_with_an_ip_column(engine):
                 "(id, site_id, event_name, visitor_id, occurred_at, ip) VALUES "
                 "('00000000-0000-4000-8000-000000000001', "
                 "'11111111-1111-4111-8111-111111111111', 'page_view', "
-                "repeat('a', 64), '2026-12-01T00:00:00Z', 'not-an-ip')"
+                "'00000000-0000-4000-8000-000000000001', "
+                "'2026-12-01T00:00:00Z', 'not-an-ip')"
             ))
 
 
-def test_pg_visitor_id_is_a_full_64_character_column(engine):
+def test_pg_visitor_id_is_uuid_and_parses(engine):
     with engine.connect() as conn:
-        length = conn.execute(text(
-            "SELECT character_maximum_length FROM information_schema.columns "
+        data_type = conn.execute(text(
+            "SELECT data_type FROM information_schema.columns "
             "WHERE table_schema = 'public' AND table_name = 'site_analytics_event' "
             "AND column_name = 'visitor_id'"
         )).scalar_one()
-    assert length == 64
+    assert data_type == "uuid"

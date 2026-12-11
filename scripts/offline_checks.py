@@ -9,6 +9,7 @@ import ast
 import hashlib
 import re
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -314,13 +315,16 @@ def main() -> int:
     day_two = "b" * 32
     ip_hash = hashlib.sha256(b"198.51.100.7").hexdigest()
     ua_hash = hashlib.sha256(b"Browser/Offline").hexdigest()
-    expected = hashlib.sha256(
-        (ip_hash + ua_hash + day_one).encode("utf-8")
-    ).hexdigest()
+    expected = str(uuid.UUID(
+        bytes=hashlib.sha256(
+            (ip_hash + ua_hash + day_one).encode("utf-8")
+        ).digest()[:16]
+    ))
     first = visitor_id("198.51.100.7", "Browser/Offline", day_one)
     check(
-        "visitor id is 64 lowercase hex and stable within one daily salt",
-        re.fullmatch(r"[0-9a-f]{64}", first) is not None
+        "visitor id is a UUID with 16 hash bytes and stable within one daily salt",
+        uuid.UUID(first) is not None
+        and len(uuid.UUID(first).bytes) == 16
         and visitor_id("198.51.100.7", "Browser/Offline", day_one) == first
         and first == expected,
         first,

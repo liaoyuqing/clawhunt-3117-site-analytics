@@ -1,11 +1,14 @@
 """Site registration and origin allowlist guards for the public collector."""
 from __future__ import annotations
 
+import logging
+
 from uuid import UUID
 
 from sqlalchemy import text
 
 from app.config import Settings, get_settings
+from app.main import create_app
 from app.services.request_guard import (
     UnregisteredSite,
     normalize_origin,
@@ -133,11 +136,27 @@ def test_missing_origin_is_rejected_by_default(client, engine):
     assert _count(engine) == before
 
 
-def test_missing_origin_can_be_allowed_explicitly(client, engine, monkeypatch):
+def test_missing_origin_allowed_only_when_flag_true(client, engine, monkeypatch):
     monkeypatch.setattr(get_settings(), "allow_missing_origin", True)
     response = client.post("/api/site/collect", json={"event": "page_view"})
     assert response.status_code == 204
     assert _count(engine) == 1
+
+
+def test_allow_missing_origin_flag_is_not_default():
+    assert Settings().allow_missing_origin is False
+
+
+def test_allow_missing_origin_warns_at_startup(monkeypatch, caplog):
+    monkeypatch.setenv("ALLOW_MISSING_ORIGIN", "true")
+    get_settings.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.main"):
+            create_app()
+        assert "ALLOW_MISSING_ORIGIN=true" in caplog.text
+    finally:
+        monkeypatch.delenv("ALLOW_MISSING_ORIGIN", raising=False)
+        get_settings.cache_clear()
 
 
 def test_privacy_signal_wins_over_origin_guard(client, engine):

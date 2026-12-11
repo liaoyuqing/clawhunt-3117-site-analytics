@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from uuid import UUID
+import uuid
 
 from sqlalchemy import text
 from starlette.requests import Request
@@ -79,4 +80,5 @@ def test_collect_uses_stub_default_context(client, engine):
     assert row.site_id == get_settings().site_default_id
     assert row.org_id == ZERO
     assert row.created_by == ZERO
-    assert len(row.visitor_id) == 64
+    assert len(str(row.visitor_id)) == 36
+    assert uuid.UUID(str(row.visitor_id))

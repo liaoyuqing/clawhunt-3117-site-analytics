@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import text
+import uuid
 
 from app.services.visitor import InMemorySaltStore, SaltStoreError
 from support import ORIGIN
@@ -43,7 +44,8 @@ def test_whitelisted_event_is_stored_and_sanitised(client, engine):
     assert row.referrer_domain == "site.example.com"
     assert row.utm == {"source": "news"}
     assert row.device_type == "mobile"
-    assert len(row.visitor_id) == 64
+    assert len(str(row.visitor_id)) == 36
+    assert uuid.UUID(str(row.visitor_id))
     assert "?" not in str(row.referrer_domain)
 
 
@@ -129,7 +131,7 @@ def test_same_visitor_hash_within_one_day(client, engine):
             text("SELECT DISTINCT visitor_id FROM site_analytics_event")
         ).scalars().all()
     assert len(visitors) == 1
-    assert len(visitors[0]) == 64
+    assert len(str(visitors[0])) == 36
 
 def test_redis_salt_failure_returns_503_without_storing(client, engine, monkeypatch):
     before = _count(engine)

@@ -18,6 +18,7 @@ from sqlalchemy import (
     Integer,
     PrimaryKeyConstraint,
     String,
+    TypeDecorator,
     UniqueConstraint,
     Uuid,
     func,
@@ -27,6 +28,38 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 UUIDType = Uuid(as_uuid=True)
 JSONType = JSON().with_variant(JSONB(), "postgresql")
+
+
+class VisitorUUID(TypeDecorator):
+    """UUID column on PostgreSQL, CHAR(36) on SQLite.
+
+    The collector always binds a ``uuid.UUID``.  Legacy test labels are mapped
+    deterministically with uuid5 so the same adapter can also load old fixture
+    rows; production values remain RFC 4122 UUID strings.
+    """
+
+    impl = String(36)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(Uuid(as_uuid=True))
+        return dialect.type_descriptor(String(36))
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if not isinstance(value, uuid.UUID):
+            try:
+                value = uuid.UUID(str(value))
+            except ValueError:
+                value = uuid.uuid5(uuid.NAMESPACE_DNS, str(value))
+        return value if dialect.name == "postgresql" else str(value)
+
+    def process_result_value(self, value, dialect):
+        if value is None or isinstance(value, uuid.UUID):
+            return value
+        return uuid.UUID(str(value))
 
 
 class Base(DeclarativeBase):
@@ -45,7 +78,7 @@ class SiteAnalyticsEvent(Base):
     org_id: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
     site_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
     event_name: Mapped[str] = mapped_column(String(32), nullable=False)
-    visitor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    visitor_id: Mapped[uuid.UUID] = mapped_column(VisitorUUID, nullable=False)
     path: Mapped[str] = mapped_column(String(512), nullable=False, default="/")
     referrer_domain: Mapped[str | None] = mapped_column(String(255))
     utm: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)

@@ -2,16 +2,14 @@
 [2/4] alembic upgrade head
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
-INFO  [alembic.runtime.migration] Running upgrade  -> 20261211_0001, site analytics event (monthly partitions) and daily aggregate
-INFO  [alembic.runtime.migration] Running upgrade 20261211_0001 -> 20261212_0002, Retention audit table, independent of the 180-day event retention
-INFO  [alembic.runtime.migration] Running upgrade 20261212_0002 -> 20261212_0003, Store the full SHA-256 visitor id (64 hex characters)
 [3/4] pytest (needs PostgreSQL 16)
-........................................................................ [ 65%]
-......................................                                   [100%]
-110 passed in 30.99s
+........................................................................ [ 62%]
+...........................................                              [100%]
+115 passed in 31.37s
 [4/4] alembic downgrade base
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 20261212_0004 -> 20261212_0003, Store visitor_id as a UUID (128-bit SHA-256 prefix)
 INFO  [alembic.runtime.migration] Running downgrade 20261212_0003 -> 20261212_0002, Store the full SHA-256 visitor id (64 hex characters)
 INFO  [alembic.runtime.migration] Running downgrade 20261212_0002 -> 20261211_0001, Retention audit table, independent of the 180-day event retention
 INFO  [alembic.runtime.migration] Running downgrade 20261211_0001 -> , site analytics event (monthly partitions) and daily aggregate

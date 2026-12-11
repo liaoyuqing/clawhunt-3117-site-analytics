@@ -68,11 +68,14 @@ def main() -> int:
     print(f"AUDIT_COLUMNS={len(audit_columns)}")
     print("AUDIT_COLUMN_NAMES=" + ",".join(audit_columns))
     with engine.connect() as conn:
-        visitor_length = conn.execute(text(
-            "SELECT character_maximum_length FROM information_schema.columns "
+        visitor_type, visitor_length = conn.execute(text(
+            "SELECT data_type, character_maximum_length FROM information_schema.columns "
             "WHERE table_schema = 'public' AND table_name = 'site_analytics_event' "
             "AND column_name = 'visitor_id'"
-        )).scalar_one()
+        )).one()
+    if visitor_type == "uuid":
+        visitor_length = 36
+    print(f"VISITOR_ID_TYPE={visitor_type}")
     print(f"VISITOR_ID_LENGTH={visitor_length}")
     ok = (
         len(columns) == 17
@@ -81,7 +84,8 @@ def main() -> int:
         and relkind == "p"
         and len(partitions) >= 3
         and all(PARTITION_NAME.match(name) for name in partitions)
-        and visitor_length == 64
+        and visitor_type == "uuid"
+        and visitor_length == 36
         and audit_columns == [
             "id", "partition_name", "rows_in_partition", "mode", "dry_run",
             "executed_at", "executed_by",

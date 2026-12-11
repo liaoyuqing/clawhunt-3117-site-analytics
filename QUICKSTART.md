@@ -37,7 +37,7 @@ logged in plaintext.
 Standard tests (pytest is installed by `requirements.txt`):
 
 ```bash
-python -m pytest -q          # 62 passed, 48 skipped without PostgreSQL
+python -m pytest -q          # 67 passed, 48 skipped without PostgreSQL
 cd site-web && npm test      # 10 passed
 ```
 
@@ -50,9 +50,9 @@ SALT_AT_REST_KEY=<generated key> python scripts/verify_offline.py
 # OFFLINE VERIFY MODE=sqlite
 # OFFLINE CHECKS OK (42 checks)
 # OFFLINE E2E OK (43 checks)
-# OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=62 passed)
+# OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=67 passed)
 ```
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL 16 database whose name
 contains `3117` to run the same command in `MODE=postgres`; the same pytest
-suite then reports `110 passed`.
+suite then reports `115 passed`.

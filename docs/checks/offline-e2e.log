@@ -11,7 +11,7 @@ daily salt was absent from Redis; generated a new one date=2026-12-01
 [ok] invalid, IP-literal or unlisted referrers are dropped to empty
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
-[ok] visitor id is a stable 64 hex hash of ip, ua and salt
+[ok] visitor id is a stable UUID hash of ip, ua and salt
 [ok] visitor id is SHA-256 over separate IP and UA hashes plus the salt
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day

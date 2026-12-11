@@ -32,7 +32,7 @@
 [ok] migration DDL never declares an IP or user-agent column
 [ok] migration names and creates monthly site_analytics_event_YYYYMM children
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
-[ok] visitor id is 64 lowercase hex and stable within one daily salt
+[ok] visitor id is a UUID with 16 hash bytes and stable within one daily salt
 [ok] visitor id changes per component and when the daily salt rotates
 [ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup

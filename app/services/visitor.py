@@ -44,6 +44,7 @@ import hashlib
 import logging
 import os
 import secrets
+import uuid
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
@@ -98,12 +99,13 @@ def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
     string is hashed again with SHA-256.  This is a plain one-way hash: the
     platform requirement is an IP hash, a UA hash and the daily salt.
     The raw IP and user agent live only in this call frame; neither is stored
-    or logged.  The full 64-character (256-bit) digest is stored; it is not
-    truncated, so the collision resistance is that of SHA-256.
+    or logged.  The first 16 bytes (128 bits) of the final digest become a
+    standard UUID string, matching the UUID event column.
     """
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
     material = ip_hash + ua_hash + salt_value
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(material.encode("utf-8")).digest()[:16]
+    return str(uuid.UUID(bytes=digest))
 
 
 def mask(value: str) -> str:

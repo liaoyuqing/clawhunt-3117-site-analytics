@@ -33,7 +33,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] migration DDL never declares an IP or user-agent column
 [ok] migration names and creates monthly site_analytics_event_YYYYMM children
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
-[ok] visitor id is 64 lowercase hex and stable within one daily salt
+[ok] visitor id is a UUID with 16 hash bytes and stable within one daily salt
 [ok] visitor id changes per component and when the daily salt rotates
 [ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
@@ -54,7 +54,7 @@ OFFLINE CHECKS OK (42 checks)
 [ok] invalid, IP-literal or unlisted referrers are dropped to empty
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
-[ok] visitor id is a stable 64 hex hash of ip, ua and salt
+[ok] visitor id is a stable UUID hash of ip, ua and salt
 [ok] visitor id is SHA-256 over separate IP and UA hashes plus the salt
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
@@ -86,7 +86,7 @@ OFFLINE CHECKS OK (42 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-sssssssssssssss.........ss.....ssssss..sss.......ssssssss........sssss.. [ 65%]
-.......sssssssss......................                                   [100%]
-62 passed, 48 skipped in 0.18s
-OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=62 passed)
+sssssssssssssss.........ss.....ssssss..sss..........sssssss..s........ss [ 62%]
+sss.........sssssssss......................                              [100%]
+67 passed, 48 skipped in 0.18s
+OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=67 passed)

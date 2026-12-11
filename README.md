@@ -28,7 +28,8 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/cli.py` | `aggregate` and `purge` commands |
 | `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
 | `alembic/versions/20261212_0002_purge_audit.py` | purge audit table, independent of the 180-day window |
-| `alembic/versions/20261212_0003_visitor_id_64.py` | widen `visitor_id` to the full 64-hex SHA-256 |
+| `alembic/versions/20261212_0003_visitor_id_64.py` | intermediate widen to 64-hex SHA-256 (superseded by 0004) |
+| `alembic/versions/20261212_0004_visitor_uuid.py` | final `visitor_id UUID` (128-bit SHA-256 prefix) |
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
 | `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
@@ -105,22 +106,22 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 62 passed, 48 skipped without PostgreSQL
+python -m pytest -q          # 67 passed, 48 skipped without PostgreSQL
 cd site-web && npm test      # 10 passed
 ```
 
 The 44 skips are PostgreSQL-only cases; each skip reason is visible in the
 output.  With a dedicated PostgreSQL 16 database the same command reports
-`110 passed` (`docs/checks/pytest-pg16.log`).
+`115 passed` (`docs/checks/pytest-pg16.log`).
 
 The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=62 passed)` |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=67 passed)` |
 | `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=110 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=115 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
@@ -152,7 +153,7 @@ hard-coded.
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Debug-Site-Id` / `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
 | `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; the hostnames also form the referrer allowlist; empty denies every presented origin and drops every stored referrer |
-| `ALLOW_MISSING_ORIGIN` | `false` | opt-out for privacy extensions: when true, requests with neither `Origin` nor `Referer` are accepted; the deployment explicitly accepts the residual risk |
+| `ALLOW_MISSING_ORIGIN` | `false` | production must stay `false`; only explicit local-development opt-out for privacy extensions accepts requests with neither `Origin` nor `Referer`, and startup logs a WARN because CSRF protection is relaxed |
 | `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
 | `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
 | `COLLECT_MAX_BODY_BYTES` | `32768` | larger bodies are acknowledged and dropped |
@@ -169,7 +170,7 @@ hard-coded.
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
 | `props` | `props` | sanitised JSONB; `form_error` is always `{}`, `cta_click` keeps `cta` |
-| `visitor_id` | server | 64 hex chars: full `SHA256(SHA256(ip) + SHA256(ua) + daily_salt)` with no truncation; the two component hashes are computed separately |
+| `visitor_id` | server | standard UUID string (36 chars): first 16 bytes of `SHA256(SHA256(ip) + SHA256(ua) + daily_salt)` as a `uuid.UUID`; stored as the UUID column type, not a 32/64-hex string; component hashes are computed separately |
 | `occurred_at` | server | UTC timestamp, partition key |
 
 Not stored: raw IP address, full user-agent string, cookies, form field values,
@@ -225,7 +226,8 @@ is refused even from an allowed origin.  The browser check in
   an unregistered or malformed id gets `400` before any row is built.  The origin
   check fails closed: a present `Origin`/`Referer` must be in `ALLOWED_ORIGINS`
   (otherwise `403`), and a request with neither header is also rejected unless
-  the deployment sets `ALLOW_MISSING_ORIGIN=true` for privacy extensions.
+the deployment explicitly sets `ALLOW_MISSING_ORIGIN=true` for local development
+only; production keeps `false`, and startup logs a WARN when relaxed.
   Tests: `tests/test_request_guard.py` covers both the default and the opt-out.
 
 ## Visitor id and daily salt
@@ -233,7 +235,7 @@ is refused even from an allowed origin.  The browser check in
 ```text
 ip_hash    = SHA256(ip)
 ua_hash    = SHA256(user_agent)
-visitor_id = SHA256(ip_hash + ua_hash + daily_salt)   # full 64 hex chars
+visitor_id = UUID(bytes=SHA256(ip_hash + ua_hash + daily_salt).digest()[:16])  # 128-bit UUID
 ```
 
 The IP hash and the UA hash are computed separately, matching the stated
@@ -434,14 +436,14 @@ for local review and integration tests only.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-  it exits 0 with `62 passed, 48 skipped`; the 48 skips are the PostgreSQL-only
+  it exits 0 with `67 passed, 48 skipped`; the 48 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
-  database it reports `110 passed` (`docs/checks/pytest-pg16.log`).
+  database it reports `115 passed` (`docs/checks/pytest-pg16.log`).
 - `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py` and `offline_e2e.py`; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=62 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=67 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
 - `python scripts/offline_checks.py` (42 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
