@@ -70,7 +70,7 @@ def main() -> int:
                 "(id, site_id, event_name, visitor_id, occurred_at, ip) VALUES "
                 "('00000000-0000-4000-8000-000000000001', "
                 "'11111111-1111-4111-8111-111111111111', 'page_view', "
-                "repeat('a', 32), '2026-12-01T00:00:00Z', '203.0.113.9')"
+                "repeat('a', 32), '2026-12-01T00:00:00Z', 'not-an-ip')"
             ))
         print("IP_INSERT_ERROR=accepted")
         ok = False

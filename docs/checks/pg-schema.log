@@ -2,6 +2,6 @@ EVENT_COLUMNS=17
 COLUMNS=id,org_id,site_id,event_name,visitor_id,path,referrer_domain,utm,device_type,step,field_name,props,occurred_at,created_at,created_by,updated_at,deleted_at
 BANNED_COLUMNS=[]
 RELKIND=p
-PARTITIONS=site_analytics_event_202606,site_analytics_event_202611,site_analytics_event_202612,site_analytics_event_202701
+PARTITIONS=site_analytics_event_202611,site_analytics_event_202612,site_analytics_event_202701
 IP_INSERT_ERROR=column "ip" of relation "site_analytics_event" does not exist
 PG SCHEMA OK

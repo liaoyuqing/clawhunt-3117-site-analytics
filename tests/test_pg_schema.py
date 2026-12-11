@@ -61,3 +61,4 @@ def test_pg_rejects_an_insert_with_an_ip_column(engine):
                 "'11111111-1111-4111-8111-111111111111', 'page_view', "
                 "repeat('a', 32), '2026-12-01T00:00:00Z', 'not-an-ip')"
             ))
+
