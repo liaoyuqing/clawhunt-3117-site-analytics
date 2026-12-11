@@ -24,6 +24,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   define('sendBeacon', beacon);
   define('doNotTrack', undefined);
+  define('msDoNotTrack', undefined);
   define('globalPrivacyControl', false);
   Object.defineProperty(window, 'doNotTrack', { value: undefined, configurable: true });
   vi.stubGlobal('fetch', fetchMock);
@@ -46,6 +47,15 @@ describe('privacy signals', () => {
 
   it('sends nothing when window.doNotTrack is 1', () => {
     Object.defineProperty(window, 'doNotTrack', { value: '1', configurable: true });
+    expect(privacyOptOut()).toBe(true);
+    expect(track('page_view')).toBe(false);
+    expect(beacon).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when navigator.msDoNotTrack is 1', () => {
+    define('msDoNotTrack', '1');
+    expect(privacyOptOut()).toBe(true);
     expect(track('page_view')).toBe(false);
     expect(beacon).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -53,6 +63,7 @@ describe('privacy signals', () => {
 
   it('sends nothing when Global Privacy Control is enabled', () => {
     define('globalPrivacyControl', true);
+    expect(privacyOptOut()).toBe(true);
     expect(track('visit_step', { step: '1' })).toBe(false);
     expect(beacon).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();

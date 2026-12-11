@@ -27,7 +27,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/cli.py` | `aggregate` and `purge` commands |
 | `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
-| `site-web/tests/track.test.ts` | DNT/GPC, whitelist, payload tests |
+| `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
 | `scripts/verify_offline.py` | one command that runs both offline checks in a clean environment |
 | `scripts/offline_checks.py` | static checks without a database (39 checks) |
@@ -350,8 +350,9 @@ rejected rather than treated as global access.
   schema and reports **90 passed**; `docs/checks/pytest-pg16.log` starts with
   the real `SELECT version()` line.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
-  asserts zero calls under DNT and GPC, zero calls for non-whitelisted events,
-  the exact beacon payload, and that no cookie is written (9 tests).
+  asserts zero calls under navigator/window DNT, `navigator.msDoNotTrack` and GPC,
+  zero calls for non-whitelisted events, the exact beacon payload, and that no
+  cookie is written (10 tests).
 - `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the review entry
   point for AC2, AC4 and the retention rule.  It validates the required key,
   strips only `DATABASE_URL`/`REDIS_URL` from the child environment and prints
