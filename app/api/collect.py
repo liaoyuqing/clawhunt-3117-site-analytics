@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Header, Request, Response
 from sqlalchemy.orm import Session
@@ -12,7 +11,13 @@ from app.config import get_settings
 from app.db import get_session
 from app.services.events import normalize_event
 from app.services.partitions import ensure_partition
-from app.services.visitor import SaltStore, get_salt_store, mask, visitor_id
+from app.services.request_guard import (
+    UnregisteredSite,
+    origin_is_allowed,
+    request_origin,
+    request_site_id,
+)
+from app.services.visitor import SaltStore, get_salt_store, visitor_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site", tags=["collect"])
@@ -20,15 +25,6 @@ router = APIRouter(prefix="/api/site", tags=["collect"])
 
 def _privacy_signal(headers) -> bool:
     return headers.get("sec-gpc") == "1" or headers.get("dnt") == "1"
-
-
-def _request_site_id(site_header: str | None) -> UUID:
-    if site_header:
-        try:
-            return UUID(site_header)
-        except ValueError:
-            logger.warning("invalid X-Site-Id header value=%s", mask(site_header))
-    return get_settings().site_default_id
 
 
 @router.post("/collect", status_code=204)
@@ -39,21 +35,32 @@ def collect_events(
     salt_store: SaltStore = Depends(get_salt_store),
     x_site_id: str | None = Header(default=None, alias="X-Site-Id"),
 ) -> Response:
-    """Store whitelisted browser events; always answers 204 to the beacon."""
+    """Store whitelisted browser events; 204 for drops, 400/403 for guards."""
     if _privacy_signal(request.headers):
         return Response(status_code=204)
     content_length = request.headers.get("content-length")
     if content_length and content_length.isdigit():
         if int(content_length) > get_settings().collect_max_body_bytes:
             return Response(status_code=204)
+    settings = get_settings()
+    try:
+        site_id = request_site_id(x_site_id, settings)
+    except UnregisteredSite:
+        logger.warning("collect rejected an unregistered site")
+        return Response(status_code=400)
+    origin = request_origin(request.headers.get("origin"), request.headers.get("referer"))
+    if not origin_is_allowed(origin, settings):
+        logger.warning("collect rejected an unlisted origin")
+        return Response(status_code=403)
     items = payload if isinstance(payload, list) else [payload]
-    limited = items[: get_settings().collect_max_batch]
+    limited = items[: settings.collect_max_batch]
     now = datetime.now(timezone.utc)
     salt = salt_store.get_or_create(now.date())
     ip_value = request.client.host if request.client else ""
     ua_value = request.headers.get("user-agent", "")
+    # X-Forwarded-For is deliberately ignored: the visitor hash uses only the
+    # direct peer address, so a spoofed header cannot merge or split visitors.
     visitor = visitor_id(ip_value, ua_value, salt)
-    site_id = _request_site_id(x_site_id)
     ensure_partition(session, now.date())
     stored = 0
     for item in limited:

@@ -18,6 +18,8 @@ TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/api/summary.py` | admin summary endpoint and local IAM stub |
 | `app/services/events.py` | whitelist, sanitisation, truncation |
 | `app/services/visitor.py` | anonymous visitor hash and salt stores |
+| `app/services/request_guard.py` | site registry and origin allowlist for the collector |
+| `app/logging_redaction.py` | access-log IP and X-Forwarded-For redaction |
 | `app/services/partitions.py` | monthly partition helper |
 | `app/tasks/aggregate_daily.py` | daily PV/UV and funnel aggregate |
 | `app/tasks/purge_old_events.py` | 180-day retention |
@@ -28,6 +30,7 @@ TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `tests/` | pytest suite against PostgreSQL 16 |
 | `scripts/offline_checks.py` | static checks without a database |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database |
+| `scripts/log_redaction_demo.py` | deterministic evidence run for access-log redaction |
 | `scripts/selftest.sh` / `scripts/selftest.ps1` | compose up, migrate, pytest, migrate down |
 | `docker-compose.yml` | disposable PostgreSQL 16 for the self test |
 | `docs/checks/` | captured test output used by the delivery report |
@@ -69,7 +72,8 @@ Three tiers, from no database at all to the full suite:
 | Command | Needs | What it proves |
 | --- | --- | --- |
 | `python scripts/offline_checks.py` | Python only | static invariants: migration SQL, column set, whitelist, privacy branches, PV/UV source |
-| `python scripts/offline_e2e.py` | Python only | end to end on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, retention helpers |
+| `python scripts/offline_e2e.py` | Python only | end to end on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, retention helpers, site/origin guards, log redaction |
+| `python scripts/log_redaction_demo.py` | Python only | two synthetic access-log records arrive as `[client-address]`; exits 0 only when no literal address remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 
 Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (N checks)`,
@@ -86,7 +90,9 @@ hard-coded.
 | --- | --- | --- |
 | `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
 | `REDIS_URL` | `redis://localhost:6379/0` | salt store; `memory://` selects the in-memory store |
-| `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent |
+| `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
+| `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
+| `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; empty denies every presented origin |
 | `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
 | `SALT_KEY_PREFIX` | `analytics:salt:` | Redis key prefix |
 | `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
@@ -133,8 +139,18 @@ in `app/services/events.py`.
   is present, so a modified client cannot bypass the switch.
 - No cookie is read or written anywhere in `site-web`; the beacon body carries no
   cookie and the fallback `fetch` uses `credentials: "omit"`.
-- Raw IP and user agent are used only inside `visitor_id()` and are never logged;
-  log lines that need to identify a value use the short `mask()` digest.
+- Raw IP and user agent are used only inside `visitor_id()` and are never persisted;
+  the collector does not read `X-Forwarded-For`, so a spoofed proxy header cannot
+  merge or split visitors.
+- The collector never logs the address, and `install_log_redaction()` (called in
+  `create_app()`) rewrites IPv4/IPv6 literals and `X-Forwarded-For` values in
+  application and uvicorn records before formatting, so an access log cannot leak
+  the raw address.  `tests/test_log_redaction.py` asserts this.
+- `X-Site-Id` is checked against `REGISTERED_SITE_IDS` (plus the default site);
+  an unregistered or malformed id gets `400` before any row is built.  When
+  `Origin` or `Referer` is present its origin must be in `ALLOWED_ORIGINS`, else
+  the request gets `403`; requests with neither header are accepted because
+  privacy extensions strip both.  Tests: `tests/test_request_guard.py`.
 
 ## Visitor id and daily salt
 
@@ -144,8 +160,10 @@ The salt is a 32-hex random value stored in Redis:
 
 - key: `analytics:salt:{YYYY-MM-DD}` (UTC day);
 - creation: `SET key value NX EX <seconds until next UTC midnight>`;
-- rotation: a new key and value every day, and the previous key expires at the
-  next midnight; the hash therefore cannot be linked across days.
+- rotation: a new key and value every day at 00:00 UTC, and the previous key
+  expires at the next UTC midnight; the hash therefore cannot be linked across
+  days.  If a salt were leaked it would expose only same-day linkability for
+  that one UTC day; it cannot re-identify a visitor on any other day.
 
 `SaltStore` has two implementations: `RedisSaltStore` for production and
 `InMemorySaltStore` for tests.  The API resolves the store through
@@ -190,9 +208,11 @@ Body: one object or an array of up to 20 objects.
 {"event":"visit_step","props":{"step":"2"},"path":"/visit","referrer":"https://example.com/news","utm":{"source":"news"},"device":"mobile"}
 ```
 
-Always returns `204` for accepted, discarded, oversized or privacy-signalled
-requests.  Optional `X-Site-Id` selects the site; otherwise `SITE_DEFAULT_ID` is
-used.
+Returns `204` for accepted, discarded, oversized or privacy-signalled requests,
+`400` for an unregistered/malformed `X-Site-Id`, and `403` for an origin outside
+`ALLOWED_ORIGINS`.  Optional `X-Site-Id` selects a registered site; otherwise
+`SITE_DEFAULT_ID` is used.  DNT/GPC are checked before these guards and always
+win with `204`.
 
 ### `GET /api/site-admin/analytics/summary?from=&to=`
 
@@ -226,8 +246,8 @@ rejected rather than treated as global access.
 
 ## Tests and evidence
 
-- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); it runs
-  Alembic on a clean schema, asserts the exact `site_analytics_event` column set,
+- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 44 tests
+  run Alembic on a clean schema, assert the exact `site_analytics_event` column set,
   the partition key, the whitelist drop path, the salt rotation, the aggregate
   upsert, the partition purge and the seeded summary funnel counts.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
@@ -237,14 +257,18 @@ rejected rather than treated as global access.
   network; it checks the migration SQL, model columns, whitelist, routes, salt
   code and the TypeScript privacy branches, then prints
   `OFFLINE CHECKS OK (N checks)`.
-- `python scripts/offline_e2e.py` builds the schema with `Base.metadata.create_all`
+- `python scripts/offline_e2e.py` (28 checks) builds the schema with `Base.metadata.create_all`
   on in-memory SQLite, feeds events through the real collector and aggregate
   code, and asserts the whitelist drop, the `form_error` field-name-only rule,
   the PV/UV source, both funnels, the visitor hash and the 17-column set.
 - Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log`,
   `docs/checks/offline-checks.log`, `docs/checks/offline-e2e.log`,
-  `docs/checks/alembic.log`, `docs/checks/alembic-down.log` and
-  `docs/checks/selftest.log`.
+  `docs/checks/log-redaction.log`, `docs/checks/alembic.log`,
+  `docs/checks/alembic-down.log` and `docs/checks/selftest.log`.
+- `tests/test_request_guard.py` covers site registration and Origin/Referer
+  allowlisting, including the default-deny empty allowlist;
+  `tests/test_log_redaction.py` covers filter installation and the collector
+  path end to end.
 
 ## Known boundaries
 
@@ -255,8 +279,9 @@ rejected rather than treated as global access.
 - Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy
   models can also be created on SQLite (that is what `offline_e2e.py` does);
   `JSONB` and `uuid` are dialect variants in `app/models.py`.
-- The collector trusts the direct client address for the visitor hash and does
-  not implement a proxy allowlist; this is intentional for the first-party site
-  and documented so a reverse proxy deployment can add one.
+- The collector hashes the direct peer address only and deliberately ignores
+  `X-Forwarded-For`; behind a reverse proxy that changes the peer address, the
+  deployment must terminate at the proxy and forward the real client address at
+  the socket layer (PROXY protocol), not via a browser-supplied header.
 - No customer name, real person or production data is present; all example ids
   and hosts are fictitious.

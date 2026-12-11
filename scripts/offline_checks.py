@@ -43,6 +43,10 @@ def main() -> int:
     purge = read("app/tasks/purge_old_events.py")
     cli = read("app/cli.py")
     track = read("site-web/src/lib/track.ts")
+    config = read("app/config.py")
+    guard = read("app/services/request_guard.py")
+    redaction = read("app/logging_redaction.py")
+    entry = read("app/main.py")
 
     check(
         "migration declares PARTITION BY RANGE (occurred_at)",
@@ -117,6 +121,27 @@ def main() -> int:
         "sendBeacon" in track and "'/api/site/collect'" in track and "keepalive" in track,
     )
     check("track never reads or writes a cookie", "document.cookie" not in track)
+    check(
+        "collector refuses unregistered sites and unlisted origins",
+        "request_site_id" in collect
+        and "origin_is_allowed" in collect
+        and "UnregisteredSite" in collect
+        and "status_code=400" in collect
+        and "status_code=403" in collect,
+    )
+    check(
+        "site registry and origin allowlist are configuration, not constants",
+        "registered_site_ids" in config
+        and "allowed_origins" in config
+        and "registered_sites(" in guard
+        and "origin_allowlist(" in guard,
+    )
+    check(
+        "startup installs log redaction for client addresses",
+        "install_log_redaction()" in entry
+        and "RedactClientAddresses" in redaction
+        and "x-forwarded-for" in redaction.lower(),
+    )
     sdk = re.compile(
         r"(google-analytics|googletagmanager|matomo|umami|segment\.(io|com)|mixpanel|hotjar|plausible)",
         re.IGNORECASE,

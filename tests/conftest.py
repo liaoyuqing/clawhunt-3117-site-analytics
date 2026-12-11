@@ -17,6 +17,11 @@ if "3117" not in TEST_DATABASE_URL:
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["REDIS_URL"] = "memory://"
+os.environ["REGISTERED_SITE_IDS"] = (
+    "11111111-1111-4111-8111-111111111111,"
+    "22222222-2222-4222-8222-222222222222"
+)
+os.environ["ALLOWED_ORIGINS"] = "https://site.example.com"
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402

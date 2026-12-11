@@ -16,6 +16,8 @@ Run from the repository root: python scripts/offline_e2e.py
 """
 from __future__ import annotations
 
+import io
+import logging
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -30,8 +32,16 @@ from sqlalchemy import create_engine, func, select, text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.api.summary import build_summary  # noqa: E402
+from app.config import Settings  # noqa: E402
+from app.logging_redaction import RedactClientAddresses  # noqa: E402
 from app.models import Base, SiteAnalyticsDaily, SiteAnalyticsEvent  # noqa: E402
 from app.services.events import clean_path, normalize_event  # noqa: E402
+from app.services.request_guard import (  # noqa: E402
+    UnregisteredSite,
+    origin_is_allowed,
+    request_origin,
+    request_site_id,
+)
 from app.services.visitor import (  # noqa: E402
     InMemorySaltStore,
     _ttl_until_next_day,
@@ -185,6 +195,51 @@ def main() -> int:
         check("one salt per UTC day, rotation only across the UTC boundary",
               salts.get_or_create(DAY) == day_salt
               and salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
+
+        guard = Settings(
+            registered_site_ids=f"{SITE_UV},{SITE_FUNNEL}",
+            allowed_origins="https://site.example.com",
+        )
+
+        def refused(value: str) -> bool:
+            try:
+                request_site_id(value, guard)
+            except UnregisteredSite:
+                return True
+            return False
+
+        check("registered site ids are required, the default stays accepted",
+              request_site_id(None, guard) == guard.site_default_id
+              and request_site_id(str(SITE_UV), guard) == SITE_UV
+              and request_site_id(str(SITE_FUNNEL), guard) == SITE_FUNNEL)
+        check("unregistered or malformed site ids are refused before storage",
+              refused(str(SITE_PROBE)) and refused("not-a-uuid"))
+        check("origin allowlist accepts registered origins only",
+              request_origin(None, None) is None
+              and origin_is_allowed(None, guard)
+              and request_origin("https://site.example.com", None) == "https://site.example.com"
+              and request_origin(None, "https://site.example.com/join?x=1") == "https://site.example.com"
+              and origin_is_allowed("https://site.example.com", guard)
+              and not origin_is_allowed("https://evil.example.com", guard)
+              and not origin_is_allowed("null", guard))
+        check("an empty origin allowlist denies every present origin",
+              not origin_is_allowed(
+                  "https://site.example.com",
+                  Settings(registered_site_ids="", allowed_origins=""),
+              ))
+        stream = io.StringIO()
+        redacting = logging.getLogger("offline-e2e.redaction")
+        redacting.handlers = [logging.StreamHandler(stream)]
+        redacting.setLevel(logging.INFO)
+        redacting.propagate = False
+        redacting.addFilter(RedactClientAddresses())
+        redacting.info(
+            "client=%s forwarded=%s x-forwarded-for: %s",
+            "203.0.113.10", "198.51.100.7", "10.0.0.9",
+        )
+        check("log records redact client addresses and X-Forwarded-For",
+              all(ip not in stream.getvalue() for ip in ("203.0.113.10", "198.51.100.7", "10.0.0.9"))
+              and "[client-address]" in stream.getvalue(), stream.getvalue())
 
         seed(session)
         check("aggregate_day writes one row per site", aggregate_day(session, DAY) == 2)
