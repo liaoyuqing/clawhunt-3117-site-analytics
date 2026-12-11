@@ -1,4 +1,4 @@
-"""Command line entry points for scheduled jobs."""
+"""Command line entry points for maintenance jobs."""
 from __future__ import annotations
 
 import argparse
@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     purge.add_argument(
         "--executed-by",
         default=os.environ.get("PURGE_EXECUTED_BY", "purge_old_events"),
-        help="Operator or scheduler recorded in the purge audit",
+        help="Operator or job label recorded in the purge audit",
     )
     args = parser.parse_args(argv)
     with Session(get_engine()) as session:

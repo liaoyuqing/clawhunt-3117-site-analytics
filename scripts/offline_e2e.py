@@ -261,25 +261,27 @@ def main() -> int:
               and visitor_id("192.0.2.1", "Browser/A", SALT + "x") != first
               and visitor_id("192.0.2.1", "Browser/A", SALT) == first)
 
-        salts = InMemorySaltStore()
-        day_salt = salts.get_or_create(DAY)
+        now = [datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)]
+        salts = InMemorySaltStore(lambda: now[0])
+        day_salt = salts.get_or_create()
         check("daily salt is a 32-byte random value stable within one UTC day",
               len(bytes.fromhex(day_salt)) == 32
-              and salts.get_or_create(DAY) == day_salt,
+              and salts.get_or_create() == day_salt,
               day_salt[:8])
-        check("daily salt rotates on the next UTC day",
-              salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
+        now[0] = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        check("daily salt rotates lazily on the next UTC day",
+              salts.get_or_create() != day_salt)
         redis = _FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
         cipher = SaltCipher.from_single_key(bytes.fromhex(TEST_KEY))
         redis_salt = RedisSaltStore(redis, cipher).get_or_create(DAY)
         key = SALT_KEY_PREFIX + DAY.isoformat()
         stored = redis.values[key]
-        check("Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight",
+        check("Redis stores a key-id-tagged AES-GCM envelope with TTL to next UTC midnight plus 60s",
               stored.startswith(f"v1:{cipher.primary_key_id}:")
               and cipher.envelope_key_id(stored) == cipher.primary_key_id
               and stored != redis_salt
               and cipher.decrypt(stored) == redis_salt
-              and redis.set_calls[0]["ex"] == 43200
+              and redis.set_calls[0]["ex"] == 43260
               and redis.set_calls[0]["nx"] is True,
               stored[:12])
         try:

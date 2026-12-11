@@ -58,8 +58,8 @@ OFFLINE CHECKS OK (41 checks)
 [ok] visitor id is SHA-256 over separate IP and UA hashes plus the salt
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
-[ok] daily salt rotates on the next UTC day
-[ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight
+[ok] daily salt rotates lazily on the next UTC day
+[ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to next UTC midnight plus 60s
 [ok] a Redis dump cannot be decrypted without the wrapping key
 [ok] Redis outage raises SaltStoreError instead of switching salt
 [ok] server-side privacy signals are parsed independently
@@ -86,7 +86,7 @@ OFFLINE CHECKS OK (41 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-........................................................................ [ 72%]
-...........................                                              [100%]
-99 passed in 27.11s
-OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=99 passed)
+........................................................................ [ 69%]
+...............................                                          [100%]
+103 passed in 28.01s
+OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=103 passed)

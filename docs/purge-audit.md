@@ -17,7 +17,7 @@ non-partitioned table in the same database:
 | `mode` | `dry_run`, `drop` or `failed` |
 | `dry_run` | true only for `--dry-run` rows |
 | `executed_at` | database timestamp |
-| `executed_by` | operator or scheduler label (`--executed-by`, default `purge_old_events`) |
+| `executed_by` | operator or job label (`--executed-by`, default `purge_old_events`) |
 
 The audit table is independent of the 180-day event window and is retained for
 three years (`AUDIT_RETENTION_DAYS = 3 * 365`).  The event purge never deletes

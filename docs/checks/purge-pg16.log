@@ -5,7 +5,7 @@ PURGE_SECOND_DELETED=0
 PURGE_AUDIT_ROWS=1
 PURGE_IDEMPOTENT=yes
 .
-4 passed in 5.47s
+4 passed in 5.41s
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade  -> 20261211_0001, site analytics event (monthly partitions) and daily aggregate

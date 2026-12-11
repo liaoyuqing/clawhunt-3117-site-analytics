@@ -109,10 +109,12 @@ def main() -> int:
     )
     check(
         "daily salt is per-day runtime data stored in Redis",
-        "visitor:salt:" in visitor
+        "site:analytics:salt:" in visitor
+        and "current_day = self.server_now().date()" in visitor
         and "secrets.token_hex(SALT_BYTES)" in visitor
         and "nx=True" in visitor
         and "ex=ttl" in visitor
+        and "expire(key, desired)" in visitor
         and "SaltStoreError" in visitor
         and "VISITOR_SALT_SECRET" not in visitor
         and "daily_salt" not in visitor,

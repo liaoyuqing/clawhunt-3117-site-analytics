@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -30,11 +30,15 @@ class FakeRedis:
         self.now = now
         self.values: dict[str, str] = {}
         self.set_calls: list[dict] = []
+        self.get_calls: list[str] = []
+        self.expire_calls: list[tuple[str, int]] = []
+        self.ttls: dict[str, int] = {}
 
     def time(self):
         return int(self.now.timestamp()), self.now.microsecond
 
     def get(self, key: str):
+        self.get_calls.append(key)
         return self.values.get(key)
 
     def set(self, key: str, value: str, nx: bool = False, ex: int | None = None):
@@ -42,6 +46,22 @@ class FakeRedis:
         if nx and key in self.values:
             return False
         self.values[key] = value
+        if ex is None:
+            self.ttls.pop(key, None)
+        else:
+            self.ttls[key] = ex
+        return True
+
+    def ttl(self, key: str):
+        if key not in self.values:
+            return -2
+        return self.ttls.get(key, -1)
+
+    def expire(self, key: str, seconds: int):
+        self.expire_calls.append((key, seconds))
+        if key not in self.values:
+            return False
+        self.ttls[key] = seconds
         return True
 
 
@@ -85,10 +105,12 @@ def test_visitor_id_changes_daily_salt():
 
 
 def test_in_memory_store_reuses_one_salt_per_utc_day():
-    store = InMemorySaltStore()
-    first = store.get_or_create(DAY)
-    assert first == store.get_or_create(DAY)
-    assert first != store.get_or_create(date(2026, 12, 2))
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    store = InMemorySaltStore(lambda: now)
+    first = store.get_or_create()
+    assert first == store.get_or_create()
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    assert first != store.get_or_create()
     assert len(bytes.fromhex(first)) == 32
 
 
@@ -106,9 +128,58 @@ def test_redis_store_writes_an_encrypted_envelope_not_the_salt():
     assert cipher.decrypt(raw) == salt
     assert len(salt) == 64 and len(bytes.fromhex(salt)) == 32
     assert redis.set_calls[0]["nx"] is True
-    assert redis.set_calls[0]["ex"] == 43200
+    assert redis.set_calls[0]["ex"] == 43260
     assert store.get_or_create(DAY) == salt
     assert len(redis.set_calls) == 1
+
+
+def test_salt_rotates_without_any_scheduler():
+    visitor_module.reset_salt_regenerated_total()
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    store = RedisSaltStore(redis, SaltCipher.from_single_key(TEST_KEY))
+    day_one = store.get_or_create()
+    day_one_key = f"{SALT_KEY_PREFIX}{DAY.isoformat()}"
+    calls_before_next_day = len(redis.get_calls)
+
+    # No task is invoked: only the request clock moves to the next UTC day.
+    redis.now = datetime(2026, 12, 2, 0, 0, 1, tzinfo=timezone.utc)
+    day_two = store.get_or_create()
+    day_two_key = f"{SALT_KEY_PREFIX}{(DAY + timedelta(days=1)).isoformat()}"
+
+    assert day_two != day_one
+    assert day_one_key in redis.values and day_two_key in redis.values
+    assert all(key != day_one_key for key in redis.get_calls[calls_before_next_day:])
+    assert visitor_module.salt_regenerated_total() == 2
+
+
+def test_salt_key_is_date_scoped():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    RedisSaltStore(redis, SaltCipher.from_single_key(TEST_KEY)).get_or_create()
+    assert redis.set_calls[0]["key"] == f"{SALT_KEY_PREFIX}{DAY.isoformat()}"
+    assert SALT_KEY_PREFIX == "site:analytics:salt:"
+
+
+def test_stale_previous_day_key_is_ignored():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    cipher = SaltCipher.from_single_key(TEST_KEY)
+    stale_key = f"{SALT_KEY_PREFIX}{(DAY - timedelta(days=1)).isoformat()}"
+    redis.values[stale_key] = cipher.encrypt("stale-salt")
+
+    salt = RedisSaltStore(redis, cipher).get_or_create()
+    assert salt != "stale-salt"
+    assert stale_key not in redis.get_calls
+    assert stale_key in redis.values
+
+
+def test_ttl_is_fixed_up_when_key_lacks_expiry():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    cipher = SaltCipher.from_single_key(TEST_KEY)
+    key = f"{SALT_KEY_PREFIX}{DAY.isoformat()}"
+    redis.values[key] = cipher.encrypt("stored-salt")
+
+    assert RedisSaltStore(redis, cipher).get_or_create() == "stored-salt"
+    assert redis.ttl(key) == 43260
+    assert redis.expire_calls == [(key, 43260)]
 
 
 def test_redis_dump_cannot_be_decrypted_without_the_wrapping_key():
@@ -194,7 +265,7 @@ def test_redis_ttl_is_at_least_one_second_at_the_utc_boundary():
     now = datetime(2026, 12, 1, 23, 59, 59, 500000, tzinfo=timezone.utc)
     redis = FakeRedis(now)
     RedisSaltStore(redis, SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
-    assert redis.set_calls[0]["ex"] == 1
+    assert redis.set_calls[0]["ex"] == 60
 
 
 def test_redis_store_reuses_an_existing_envelope_without_writing():
@@ -206,7 +277,7 @@ def test_redis_store_reuses_an_existing_envelope_without_writing():
 
 
 def test_redis_unavailable_raises_instead_of_switching_salt():
-    with pytest.raises(SaltStoreError, match="Redis salt store unavailable"):
+    with pytest.raises(SaltStoreError, match="Redis TIME failed"):
         RedisSaltStore(DownRedis(), SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
 
 
@@ -214,7 +285,7 @@ def test_salt_is_runtime_redis_data_never_an_env_secret():
     source = inspect.getsource(visitor_module)
     assert "VISITOR_SALT_SECRET" not in source
     assert "daily_salt" not in source
-    assert "visitor:salt:" in source
+    assert "site:analytics:salt:" in source
     assert "secrets.token_hex(SALT_BYTES)" in source
     assert "nx=True" in source and "ex=ttl" in source
     assert "AESGCM" in source and "SALT_CIPHER_PREFIX" in source

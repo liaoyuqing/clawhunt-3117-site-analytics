@@ -1,9 +1,13 @@
 # Salt-at-rest key and rotation
 
-The daily visitor salt is runtime data: 32 random bytes generated once per UTC
-day and kept in Redis under `visitor:salt:<YYYY-MM-DD>`.  It is never an
-environment variable and never a fallback secret.  The value stored in Redis is
-an AES-256-GCM envelope:
+The daily visitor salt is runtime data: 32 random bytes generated lazily by the
+first request of each UTC day and kept in Redis under
+`site:analytics:salt:<YYYY-MM-DD>`.  The TTL ends 60 seconds after the next UTC
+midnight; no background job or operator action creates or rotates it, and a
+request for a new UTC day creates the new key.  If an existing key has no expiry
+or a TTL shorter than the remaining seconds, the request path repairs it with
+`EXPIRE`.  It is never an environment variable and never a fallback secret.  The
+value stored in Redis is an AES-256-GCM envelope:
 
 ```text
 v1:<key-id>:base64(nonce || AES-256-GCM(plaintext salt, key))

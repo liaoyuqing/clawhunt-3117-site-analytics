@@ -103,22 +103,22 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 55 passed, 44 skipped without PostgreSQL
+python -m pytest -q          # 59 passed, 44 skipped without PostgreSQL
 cd site-web && npm test      # 10 passed
 ```
 
 The 44 skips are PostgreSQL-only cases; each skip reason is visible in the
 output.  With a dedicated PostgreSQL 16 database the same command reports
-`99 passed` (`docs/checks/pytest-pg16.log`).
+`103 passed` (`docs/checks/pytest-pg16.log`).
 
 The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=55 passed)` |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=59 passed)` |
 | `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=99 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=103 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
@@ -240,15 +240,18 @@ The raw IP and user agent live only inside the function call frame and are
 never persisted or logged.
 
 The daily salt is **runtime data, not configuration or a secret**.  It is
-generated once per UTC day as 32 random bytes, envelope-encrypted, and stored in
-Redis under `visitor:salt:<YYYY-MM-DD>` for all collector processes:
+generated lazily by the first request of each UTC day as 32 random bytes,
+envelope-encrypted, and stored in Redis under
+`site:analytics:salt:<YYYY-MM-DD>` for all collector processes.  No background
+job or operator action is required; the request path itself creates the current
+day's salt and the old key expires naturally:
 
 ```text
 plaintext salt  = secrets.token_hex(32)          # 64 hex chars = 32 bytes
 stored value    = "v1:" + key_id + ":" + base64(nonce || AES-256-GCM(plaintext, key))
 key             = SALT_AT_REST_KEY (required, exactly 32 bytes, from the environment)
 key_id          = sha256(key)[:8]
-TTL             = seconds until the next UTC midnight
+TTL             = seconds until the next UTC midnight + 60
 ```
 
 The AES key above is only the envelope key.  The daily salt is the random value
@@ -256,7 +259,9 @@ itself; it is not the AES key and it is not derived from it.
 
 - the ciphertext and TTL are written with Redis `SET ... NX EX`, so the first
   collector creates the value and later collectors decrypt and reuse it; every UTC
-  day gets a new random salt and the old key expires at the UTC boundary;
+  day gets a new random salt and the old key expires one minute after the boundary.
+  If an existing key has no expiry or a TTL shorter than the remaining seconds,
+  the request path repairs it with `EXPIRE`; this is idempotent;
 - **the wrapping key is required and independent of `DATABASE_URL`**:
   `SALT_AT_REST_KEY` must be supplied as a 32-byte secret; it is deliberately not
   derived from the database credential, so a leaked `DATABASE_URL` does not expose
@@ -274,8 +279,9 @@ itself; it is not the AES key and it is not derived from it.
   each value is authenticated ciphertext tied to a key outside Redis.  The key
   lives in the deployment secret manager / `.env`, never in this repository and
   never in Redis;
-- the collector takes the UTC date from PostgreSQL `now()` and the TTL clock from
-  Redis `TIME`, so moving the process clock cannot extend or replay a salt;
+- the collector takes the current UTC date and TTL clock from Redis `TIME`, so a
+  stale caller-supplied date is ignored and moving the process clock cannot
+  extend or replay a salt;
 - if Redis is unavailable, `SaltStoreError` makes the collector return `503` with
   `Retry-After: 1` and store no rows.  It never silently derives or reuses another
   salt, which would split or merge daily UV counts;
@@ -379,7 +385,7 @@ input returns `422`; a missing user `401`; a missing role or site scope `403`.
 Empty days are included with zeros so a chart has a regular x-axis.  The query
 reads `site_analytics_daily` only (trend and both funnels), so it is consistent
 with the aggregate by construction.  A day without an aggregate row is zero;
-the scheduler must run `python -m app.cli aggregate --day YYYY-MM-DD` first.
+an aggregate run (`python -m app.cli aggregate --day YYYY-MM-DD`) must happen first.
 
 ## S2-IAM integration point
 
@@ -397,14 +403,14 @@ rejected rather than treated as global access.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-  it exits 0 with `55 passed, 44 skipped`; the 44 skips are the PostgreSQL-only
+  it exits 0 with `59 passed, 44 skipped`; the 44 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
-  database it reports `99 passed` (`docs/checks/pytest-pg16.log`).
+  database it reports `103 passed` (`docs/checks/pytest-pg16.log`).
 - `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py` and `offline_e2e.py`; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=55 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=59 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
 - `python scripts/offline_checks.py` (41 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
@@ -451,8 +457,8 @@ rejected rather than treated as global access.
   flag, timestamp and operator before the DROP.  The audit table is retained for
   three years and never touched by the 180-day event purge.  `--dry-run` writes
   audit rows only.
-- The aggregate and purge commands are CLI entry points; the deployment scheduler
-  (cron, systemd timer or a job runner) is outside this repository.
+- The aggregate and purge commands are CLI entry points; the deployment's own
+  automation or operator runs them, outside this repository.
 - Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy
   models can also be created on SQLite (that is what `offline_e2e.py` does);
   `JSONB` and `uuid` are dialect variants in `app/models.py`.  The offline run is

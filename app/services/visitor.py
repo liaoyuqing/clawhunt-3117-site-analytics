@@ -5,12 +5,15 @@ UA hash are computed separately with SHA-256, concatenated with the daily salt,
 and hashed once more with SHA-256.  Neither component hash nor the raw values
 are written to the database, logs or responses.
 
-The salt is runtime data, not configuration: for each UTC day a new 32-byte
-random value is generated with secrets.token_hex(32) and stored in Redis at
+The salt is runtime data, not configuration: each UTC day gets a new 32-byte
+random value generated lazily by the first request of that day with
+secrets.token_hex(32), and stored in Redis at
 
-    visitor:salt:<YYYY-MM-DD>
+    site:analytics:salt:<YYYY-MM-DD>
 
-with a TTL that ends at the next UTC midnight.  The value written to Redis is
+with a TTL that ends 60 seconds after the next UTC midnight.  No background job
+or operator action is involved: the request path itself creates the salt for
+the current UTC date, and the previous day expires naturally.  The value written to Redis is
 an envelope ciphertext (AES-256-GCM with a random 96-bit nonce), never the
 plaintext salt: a Redis dump alone does not reveal the daily salts and cannot
 re-derive visitor ids.  The header is ``v1:<key-id>:<base64(nonce||ct)>``; the
@@ -50,7 +53,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.config import ConfigError, Settings, get_settings, resolve_salt_keys, salt_key_id
 
-SALT_KEY_PREFIX = "visitor:salt:"
+SALT_KEY_PREFIX = "site:analytics:salt:"
 SALT_BYTES = 32
 SALT_CIPHER_PREFIX = "v1:"
 SALT_CIPHER_AAD = b"site-analytics-visitor-salt-v1"
@@ -207,7 +210,7 @@ class SaltCipher:
 class SaltStore(Protocol):
     def server_now(self) -> datetime: ...
 
-    def get_or_create(self, day: date) -> str: ...
+    def get_or_create(self, day: date | None = None) -> str: ...
 
 
 class RedisSaltStore:
@@ -228,13 +231,27 @@ class RedisSaltStore:
         )
 
     def _ttl(self, day: date) -> int:
-        return max(1, int((_next_utc_midnight(day) - self.server_now()).total_seconds()))
+        # Keep the key one minute past midnight so a request at the boundary
+        # cannot race the expiry and create a second salt for the same day.
+        remaining = (_next_utc_midnight(day) - self.server_now()).total_seconds()
+        return max(1, int(remaining + 60))
 
-    def get_or_create(self, day: date) -> str:
-        key = f"{SALT_KEY_PREFIX}{day.isoformat()}"
+    def _ensure_ttl(self, key: str, day: date) -> None:
+        desired = self._ttl(day)
+        current = self._client.ttl(key)
+        if current is None or current < 0 or current < desired:
+            self._client.expire(key, desired)
+
+    def get_or_create(self, day: date | None = None) -> str:
+        # Redis TIME is authoritative; a caller-supplied date is only a hint.
+        # The key is always scoped to the current UTC date, so a stale value
+        # from a previous day is never read, even if it still exists.
+        current_day = self.server_now().date()
+        key = f"{SALT_KEY_PREFIX}{current_day.isoformat()}"
         try:
             existing = self._client.get(key)
             if existing:
+                self._ensure_ttl(key, current_day)
                 stored_text = _as_text(existing)
                 try:
                     salt = self._cipher.decrypt(stored_text)
@@ -244,26 +261,26 @@ class RedisSaltStore:
                     # envelope with a fresh ciphertext, then fail this call
                     # closed; the next request can use the new daily salt.
                     replacement = self._cipher.encrypt(secrets.token_hex(SALT_BYTES))
-                    self._client.set(key, replacement, ex=self._ttl(day))
+                    self._client.set(key, replacement, ex=self._ttl(current_day))
                     raise SaltStoreError(
                         "stored daily salt cannot be decrypted; regenerated salt and failed closed"
                     )
                 if self._cipher.envelope_key_id(stored_text) != self._cipher.primary_key_id:
                     # A previous key is still in the ring: re-wrap in place.
                     self._client.set(
-                        key, self._cipher.encrypt(salt), ex=self._ttl(day)
+                        key, self._cipher.encrypt(salt), ex=self._ttl(current_day)
                     )
                 return salt
             candidate = secrets.token_hex(SALT_BYTES)
             encrypted = self._cipher.encrypt(candidate)
-            ttl = self._ttl(day)
+            ttl = self._ttl(current_day)
             self._client.set(key, encrypted, nx=True, ex=ttl)
             stored = self._client.get(key)
             global SALT_REGENERATED_TOTAL
             SALT_REGENERATED_TOTAL += 1
             logger.warning(
                 "daily salt was absent from Redis; generated a new one date=%s",
-                day.isoformat(),
+                current_day.isoformat(),
             )
         except SaltStoreError:
             raise
@@ -284,8 +301,9 @@ class InMemorySaltStore:
     def server_now(self) -> datetime:
         return self._clock()
 
-    def get_or_create(self, day: date) -> str:
-        key = f"{SALT_KEY_PREFIX}{day.isoformat()}"
+    def get_or_create(self, day: date | None = None) -> str:
+        current_day = self.server_now().date()
+        key = f"{SALT_KEY_PREFIX}{current_day.isoformat()}"
         if key not in self._values:
             self._values[key] = secrets.token_hex(SALT_BYTES)
         return self._values[key]

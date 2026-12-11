@@ -9,9 +9,9 @@ At .\scripts\selftest.ps1:24 char:3
  
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 [3/4] pytest (needs PostgreSQL 16)
-........................................................................ [ 72%]
-...........................                                              [100%]
-99 passed in 25.87s
+........................................................................ [ 69%]
+...............................                                          [100%]
+103 passed in 26.71s
 [4/4] alembic downgrade base
 python : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 At .\scripts\selftest.ps1:32 char:3

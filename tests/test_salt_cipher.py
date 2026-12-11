@@ -31,6 +31,7 @@ class FakeRedis:
         self.now = now
         self.values: dict[str, str] = {}
         self.set_calls: list[dict] = []
+        self.ttls: dict[str, int] = {}
 
     def time(self):
         return int(self.now.timestamp()), self.now.microsecond
@@ -43,6 +44,21 @@ class FakeRedis:
         if nx and key in self.values:
             return False
         self.values[key] = value
+        if ex is None:
+            self.ttls.pop(key, None)
+        else:
+            self.ttls[key] = ex
+        return True
+
+    def ttl(self, key: str):
+        if key not in self.values:
+            return -2
+        return self.ttls.get(key, -1)
+
+    def expire(self, key: str, seconds: int):
+        if key not in self.values:
+            return False
+        self.ttls[key] = seconds
         return True
 
 
