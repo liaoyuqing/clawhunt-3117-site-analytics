@@ -32,6 +32,7 @@ SECRET_RE = re.compile(
       | (?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
       | (?<![A-Za-z0-9])(?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?token)
         \s*[:=]\s*["']?[^\s"'&,;]{4,}
+      | (?<![A-Za-z0-9])SALT_AT_REST_KEY(?:_PREVIOUS)?\s*[:=]\s*["']?[^\s"'&,;]{4,}
     )
     """
 )

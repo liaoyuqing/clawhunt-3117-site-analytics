@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     salt_at_rest_key: str = ""
     # Optional previous key, accepted only during a rotation window.
     salt_at_rest_key_previous: str = ""
+    # S2-IAM adapter: ``stub`` uses the documented debug headers; ``remote``
+    # is a deliberate 501 until the real introspection call is wired in.
+    iam_mode: str = "stub"
     site_default_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     registered_site_ids: str = ""
     allowed_origins: str = ""

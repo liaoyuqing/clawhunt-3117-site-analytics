@@ -5,9 +5,9 @@
 
  RUN  v2.1.9 ./site-web
 
- ✓ tests/track.test.ts (10 tests) 51ms
+ ✓ tests/track.test.ts (10 tests) 28ms
 
  Test Files  1 passed (1)
       Tests  10 passed (10)
-   Start at  06:07:04
-   Duration  3.46s (transform 68ms, setup 0ms, collect 63ms, tests 51ms, environment 361ms, prepare 90ms)
+   Start at  07:02:51
+   Duration  3.30s (transform 68ms, setup 0ms, collect 61ms, tests 28ms, environment 394ms, prepare 80ms)

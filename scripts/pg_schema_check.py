@@ -7,9 +7,9 @@ Run against a dedicated database whose name contains 3117:
     python scripts/pg_schema_check.py
 
 Exit 0 only when the migrated event table has exactly 17 columns, no IP/UA
-column, a partitioned parent with YYYYMM monthly children, the seven-column
-purge audit table exists, and an insert that names an IP column is rejected by
-PostgreSQL.
+column, a 64-character visitor_id, a partitioned parent with YYYYMM monthly
+children, the seven-column purge audit table exists, and an insert that names an
+IP column is rejected by PostgreSQL.
 """
 from __future__ import annotations
 
@@ -67,6 +67,13 @@ def main() -> int:
     print("PARTITIONS=" + ",".join(partitions))
     print(f"AUDIT_COLUMNS={len(audit_columns)}")
     print("AUDIT_COLUMN_NAMES=" + ",".join(audit_columns))
+    with engine.connect() as conn:
+        visitor_length = conn.execute(text(
+            "SELECT character_maximum_length FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'site_analytics_event' "
+            "AND column_name = 'visitor_id'"
+        )).scalar_one()
+    print(f"VISITOR_ID_LENGTH={visitor_length}")
     ok = (
         len(columns) == 17
         and set(columns) == EXPECTED_COLUMNS
@@ -74,6 +81,7 @@ def main() -> int:
         and relkind == "p"
         and len(partitions) >= 3
         and all(PARTITION_NAME.match(name) for name in partitions)
+        and visitor_length == 64
         and audit_columns == [
             "id", "partition_name", "rows_in_partition", "mode", "dry_run",
             "executed_at", "executed_by",

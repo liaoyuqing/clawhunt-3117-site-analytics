@@ -81,15 +81,25 @@ def test_visitor_id_hashes_ip_and_ua_separately():
     assert ip_hash != ua_hash
     expected = hashlib.sha256(
         (ip_hash + ua_hash + "salt-a").encode("utf-8")
-    ).hexdigest()[:32]
+    ).hexdigest()
     assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == expected
 
 
 def test_visitor_id_stable_for_same_inputs_same_salt():
     first = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
     assert first == visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
-    assert len(first) == 32
+    assert len(first) == 64
     assert all(char in "0123456789abcdef" for char in first)
+
+
+def test_visitor_id_is_full_sha256_without_truncation():
+    ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
+    expected = hashlib.sha256(
+        (ip_hash + ua_hash + "salt-a").encode("utf-8")
+    ).hexdigest()
+    result = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert result == expected
+    assert len(result) == 64
 
 
 def test_visitor_id_changes_per_component():

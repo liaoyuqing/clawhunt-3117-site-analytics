@@ -16,6 +16,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | --- | --- |
 | `app/api/collect.py` | `POST /api/site/collect` event intake |
 | `app/api/summary.py` | admin summary endpoint and local IAM stub |
+| `app/deps/iam_stub.py` | S2-IAM adapter seam: local stub by default, explicit 501 in remote mode |
 | `app/services/events.py` | whitelist, sanitisation, truncation |
 | `app/services/visitor.py` | SHA-256 visitor hash and Redis-backed daily salt |
 | `app/services/privacy.py` | server-side DNT/GPC parser |
@@ -27,11 +28,12 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/cli.py` | `aggregate` and `purge` commands |
 | `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
 | `alembic/versions/20261212_0002_purge_audit.py` | purge audit table, independent of the 180-day window |
+| `alembic/versions/20261212_0003_visitor_id_64.py` | widen `visitor_id` to the full 64-hex SHA-256 |
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
 | `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
 | `scripts/verify_offline.py` | optional convenience command that chains pytest and both offline checks |
-| `scripts/offline_checks.py` | static checks without a database (41 checks) |
+| `scripts/offline_checks.py` | static checks without a database (42 checks) |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (43 checks) |
 | `scripts/gen_salt_key.py` | generates the required `SALT_AT_REST_KEY` (32 bytes, base64) |
 | `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe; prints SKIP and exits 0 when `TEST_DATABASE_URL` is absent |
@@ -103,27 +105,27 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 59 passed, 44 skipped without PostgreSQL
+python -m pytest -q          # 62 passed, 48 skipped without PostgreSQL
 cd site-web && npm test      # 10 passed
 ```
 
 The 44 skips are PostgreSQL-only cases; each skip reason is visible in the
 output.  With a dedicated PostgreSQL 16 database the same command reports
-`103 passed` (`docs/checks/pytest-pg16.log`).
+`110 passed` (`docs/checks/pytest-pg16.log`).
 
 The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=59 passed)` |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=62 passed)` |
 | `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=103 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=110 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
 
-Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (41 checks)`,
+Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (42 checks)`,
 `OFFLINE E2E OK (43 checks)`) and exit non-zero on the first failure.
 `verify_offline.py` first validates `SALT_AT_REST_KEY` and fails with the
 actionable startup message when it is absent or malformed; it strips
@@ -146,7 +148,8 @@ hard-coded.
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the daily salt; read from the environment |
 | `SALT_AT_REST_KEY` | **required, no default** | 32-byte AES-256-GCM key (64 hex or base64) that wraps the daily salts before they reach Redis; **only** an envelope key, never the visitor salt; must be separate from `DATABASE_URL`; generate with `python scripts/gen_salt_key.py --dotenv`; missing/malformed aborts startup |
 | `SALT_AT_REST_KEY_PREVIOUS` | empty | optional old key, read-only during rotation; old envelopes are re-wrapped with the current key on read |
-| `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
+| `IAM_MODE` | `stub` | `stub` reads the local debug headers and needs no S2-IAM service; `remote` is an explicit 501 until `app/deps/iam_stub.resolve_context` is replaced with token introspection |
+| `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Debug-Site-Id` / `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
 | `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; the hostnames also form the referrer allowlist; empty denies every presented origin and drops every stored referrer |
 | `ALLOW_MISSING_ORIGIN` | `false` | opt-out for privacy extensions: when true, requests with neither `Origin` nor `Referer` are accepted; the deployment explicitly accepts the residual risk |
@@ -166,7 +169,7 @@ hard-coded.
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
 | `props` | `props` | sanitised JSONB; `form_error` is always `{}`, `cta_click` keeps `cta` |
-| `visitor_id` | server | 32 hex chars: `SHA256(SHA256(ip) + SHA256(ua) + daily_salt)[:32]`; the two component hashes are computed separately |
+| `visitor_id` | server | 64 hex chars: full `SHA256(SHA256(ip) + SHA256(ua) + daily_salt)` with no truncation; the two component hashes are computed separately |
 | `occurred_at` | server | UTC timestamp, partition key |
 
 Not stored: raw IP address, full user-agent string, cookies, form field values,
@@ -230,7 +233,7 @@ is refused even from an allowed origin.  The browser check in
 ```text
 ip_hash    = SHA256(ip)
 ua_hash    = SHA256(user_agent)
-visitor_id = SHA256(ip_hash + ua_hash + daily_salt)[:32]
+visitor_id = SHA256(ip_hash + ua_hash + daily_salt)   # full 64 hex chars
 ```
 
 The IP hash and the UA hash are computed separately, matching the stated
@@ -278,7 +281,11 @@ itself; it is not the AES key and it is not derived from it.
 - a Redis dump alone does not reveal the salts and cannot reproduce visitor ids:
   each value is authenticated ciphertext tied to a key outside Redis.  The key
   lives in the deployment secret manager / `.env`, never in this repository and
-  never in Redis;
+  never in Redis.  A leaked `SALT_AT_REST_KEY` is still not sufficient for
+  long-term deanonymisation: the attacker also needs a Redis dump and must
+  decrypt it during the same UTC day.  The salt expires at the next UTC
+  midnight (+60s), so cross-day linkage is impossible and only same-day
+  candidate-IP probing against a stolen dump is in scope;
 - the collector takes the current UTC date and TTL clock from Redis `TIME`, so a
   stale caller-supplied date is ignored and moving the process clock cannot
   extend or replay a salt;
@@ -387,14 +394,38 @@ reads `site_analytics_daily` only (trend and both funnels), so it is consistent
 with the aggregate by construction.  A day without an aggregate row is zero;
 an aggregate run (`python -m app.cli aggregate --day YYYY-MM-DD`) must happen first.
 
-## S2-IAM integration point
+## Dependencies and S2-IAM integration points
 
-`app/api/summary.py::get_principal()` is a stub.  Production replaces it with an
-S2-IAM token introspection call that returns the user id, roles and the site ids
-the user may read; the rest of the handler already filters every query by
-`site_id`.  The header contract is local-only and must not be exposed publicly.
-The required role is `analytics:read` (or `admin`), and an empty site scope is
-rejected rather than treated as global access.
+The collector depends on S2-IAM for one mapping: authenticated caller ->
+`(org_id, site_id, agent_id)`, plus the `analytics:read` / `admin` role check
+used by the admin summary.  No S2-IAM service is required for local review:
+
+- `app/deps/iam_stub.py::resolve_context(request)` is the collector seam.
+  `IAM_MODE=stub` (default) reads `X-Debug-Site-Id` (falling back to the legacy
+  `X-Site-Id`), `X-Debug-Org-Id` and `X-Debug-Agent-Id`; a missing site uses
+  `SITE_DEFAULT_ID`, and missing org/agent ids are `UUID(int=0)`.  The site id
+  is still checked against `REGISTERED_SITE_IDS`, so the stub does not bypass
+  the registry guard.  The stub performs no I/O and never logs a header value.
+- `app/api/summary.py::get_principal()` is the admin seam: it reads
+  `X-User-Id`, `X-Roles` and `X-Sites`, requires `analytics:read` (or `admin`),
+  and rejects an empty site scope instead of treating it as global access.
+- With `IAM_MODE=remote`, both paths fail closed: `resolve_context` raises
+  `NotImplementedError` and the collector returns 501; the summary returns 501
+  from `get_principal`.  The caller must handle the 501 as "S2-IAM not wired".
+- To integrate the real service, replace `resolve_context` with a token
+  introspection call and return the same `SiteContext` fields.  The production
+  call needs the S2-IAM introspection URL, the service credential/Authorization
+  header (from the secret store, never the repository), and the response fields
+  `org_id`, `site_id`, `agent_id` plus the role/scope claims.  No business code
+  below the collector needs to change: it already consumes only `SiteContext`.
+- Integration test recommendation: set `IAM_MODE=remote`, assert the collector
+  returns 501 and writes zero rows, then replace the adapter with a mocked
+  introspection response and assert the same fields reach the event row.
+  `tests/test_iam_stub.py` covers the default stub, the 501 mode and the zero
+  writes; `scripts/offline_checks.py` asserts the no-S2-IAM offline path.
+
+The local debug header contract must never be exposed on a public origin; it is
+for local review and integration tests only.
 
 ## Tests and evidence
 
@@ -403,16 +434,16 @@ rejected rather than treated as global access.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-  it exits 0 with `59 passed, 44 skipped`; the 44 skips are the PostgreSQL-only
+  it exits 0 with `62 passed, 48 skipped`; the 48 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
-  database it reports `103 passed` (`docs/checks/pytest-pg16.log`).
+  database it reports `110 passed` (`docs/checks/pytest-pg16.log`).
 - `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py` and `offline_e2e.py`; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=59 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=62 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
-- `python scripts/offline_checks.py` (41 checks) does not connect to PostgreSQL
+- `python scripts/offline_checks.py` (42 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
   model on SQLite, checks the visitor hash and envelope-encryption code, the
   referrer/utm rules, the pure partition plan, the TypeScript privacy branches

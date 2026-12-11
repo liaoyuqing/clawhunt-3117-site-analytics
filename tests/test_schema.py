@@ -38,6 +38,18 @@ def test_event_column_set_is_exact(engine):
     assert set(columns) == EXPECTED_COLUMNS
 
 
+def test_visitor_id_column_holds_the_full_sha256(engine):
+    with engine.connect() as conn:
+        length = conn.execute(
+            text(
+                "SELECT character_maximum_length FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'site_analytics_event' "
+                "AND column_name = 'visitor_id'"
+            )
+        ).scalar_one()
+    assert length == 64
+
+
 def test_event_table_has_no_ip_or_user_agent_column(engine):
     with engine.connect() as conn:
         columns = conn.execute(

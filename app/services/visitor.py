@@ -98,12 +98,12 @@ def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
     string is hashed again with SHA-256.  This is a plain one-way hash: the
     platform requirement is an IP hash, a UA hash and the daily salt.
     The raw IP and user agent live only in this call frame; neither is stored
-    or logged.  The result is truncated to 32 hex characters to match
-    ``visitor_id CHAR(32)``.
+    or logged.  The full 64-character (256-bit) digest is stored; it is not
+    truncated, so the collision resistance is that of SHA-256.
     """
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
     material = ip_hash + ua_hash + salt_value
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 def mask(value: str) -> str:

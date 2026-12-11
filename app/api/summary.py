@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_session
 from app.models import SiteAnalyticsDaily
 
@@ -60,6 +61,11 @@ def get_principal(
     x_sites: str | None = Header(default=None, alias="X-Sites"),
 ) -> Principal:
     """IAM stub: production replaces this with S2-IAM introspection."""
+    if (get_settings().iam_mode or "stub").strip().lower() == "remote":
+        raise HTTPException(
+            status_code=501,
+            detail="S2-IAM adapter is not implemented; replace app.deps.iam_stub.resolve_context",
+        )
     if not x_user_id:
         raise HTTPException(status_code=401, detail="missing X-User-Id")
     roles = frozenset(part.strip() for part in (x_roles or "").split(",") if part.strip())

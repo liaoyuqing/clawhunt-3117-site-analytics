@@ -61,6 +61,7 @@ def main() -> int:
     redaction = read("app/logging_redaction.py")
     privacy = read("app/services/privacy.py")
     entry = read("app/main.py")
+    iam = read("app/deps/iam_stub.py")
     e2e = read("scripts/offline_e2e.py")
     purge_test = read("tests/test_purge.py")
 
@@ -106,6 +107,16 @@ def main() -> int:
     check(
         "summary route requires analytics:read and a site scope",
         '"/summary"' in summary and "analytics:read" in summary and "X-Sites" in summary,
+    )
+    check(
+        "S2-IAM is a local stub and the collector works without the service",
+        "resolve_context" in iam
+        and "SiteContext" in iam
+        and "X-Debug-Site-Id" in iam
+        and "NotImplementedError" in iam
+        and "resolve_context(request, settings" in collect
+        and "status_code=501" in collect
+        and "iam_mode" in config,
     )
     check(
         "daily salt is per-day runtime data stored in Redis",
@@ -202,7 +213,7 @@ def main() -> int:
     )
     check(
         "collector refuses unregistered sites and unlisted origins",
-        "request_site_id" in collect
+        "resolve_context" in collect
         and "origin_is_allowed" in collect
         and "UnregisteredSite" in collect
         and "status_code=400" in collect
@@ -305,11 +316,11 @@ def main() -> int:
     ua_hash = hashlib.sha256(b"Browser/Offline").hexdigest()
     expected = hashlib.sha256(
         (ip_hash + ua_hash + day_one).encode("utf-8")
-    ).hexdigest()[:32]
+    ).hexdigest()
     first = visitor_id("198.51.100.7", "Browser/Offline", day_one)
     check(
-        "visitor id is 32 lowercase hex and stable within one daily salt",
-        re.fullmatch(r"[0-9a-f]{32}", first) is not None
+        "visitor id is 64 lowercase hex and stable within one daily salt",
+        re.fullmatch(r"[0-9a-f]{64}", first) is not None
         and visitor_id("198.51.100.7", "Browser/Offline", day_one) == first
         and first == expected,
         first,

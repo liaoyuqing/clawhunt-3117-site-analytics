@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_session
+from app.deps.iam_stub import resolve_context
 from app.services.events import normalize_event, validate_whitelisted_event
 from app.services.privacy import privacy_opt_out
 from app.services.partitions import ensure_partition
@@ -19,7 +20,6 @@ from app.services.request_guard import (
     origin_is_allowed,
     origin_allowlist,
     request_origin,
-    request_site_id,
 )
 from app.services.visitor import (
     SaltStore,
@@ -66,9 +66,17 @@ def collect_events(
             return Response(status_code=204)
     settings = get_settings()
     try:
-        site_id = request_site_id(x_site_id, settings)
+        context = resolve_context(request, settings, site_header=x_site_id)
+    except NotImplementedError:
+        # S2-IAM is a declared dependency.  Until the real adapter is wired in,
+        # remote mode fails closed instead of silently trusting a local header.
+        logger.warning("collect rejected because the S2-IAM adapter is not implemented")
+        return Response(status_code=501)
     except UnregisteredSite:
         logger.warning("collect rejected an unregistered site")
+        return Response(status_code=400)
+    except ValueError:
+        logger.warning("collect rejected a malformed identity header")
         return Response(status_code=400)
     items = payload if isinstance(payload, list) else [payload]
     limited = items[: settings.collect_max_batch]
@@ -105,8 +113,8 @@ def collect_events(
             continue
         row = normalize_event(
             item,
-            site_id=site_id,
-            org_id=None,
+            site_id=context.site_id,
+            org_id=context.org_id,
             visitor=visitor,
             occurred_at=now,
             allowed_domains=allowed_domains,
@@ -115,6 +123,7 @@ def collect_events(
         if row is None:
             dropped["events"] += 1
             continue
+        row.created_by = context.agent_id
         session.add(row)
         stored += 1
     if stored:

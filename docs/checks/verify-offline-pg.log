@@ -1,4 +1,3 @@
-PG16 server: PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
 OFFLINE VERIFY MODE=postgres
 [ok] migration declares PARTITION BY RANGE (occurred_at)
 [ok] migration creates site_analytics_daily with its unique key
@@ -8,6 +7,7 @@ OFFLINE VERIFY MODE=postgres
 [ok] form_error keeps only an allowlisted field name
 [ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
+[ok] S2-IAM is a local stub and the collector works without the service
 [ok] daily salt is per-day runtime data stored in Redis
 [ok] visitor id hashes IP and UA separately, then SHA-256 with the daily salt
 [ok] log redaction also covers exception tracebacks
@@ -33,7 +33,7 @@ OFFLINE VERIFY MODE=postgres
 [ok] migration DDL never declares an IP or user-agent column
 [ok] migration names and creates monthly site_analytics_event_YYYYMM children
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
-[ok] visitor id is 32 lowercase hex and stable within one daily salt
+[ok] visitor id is 64 lowercase hex and stable within one daily salt
 [ok] visitor id changes per component and when the daily salt rotates
 [ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
@@ -41,7 +41,7 @@ OFFLINE VERIFY MODE=postgres
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] offline entrypoint and PG skip path are present
-OFFLINE CHECKS OK (41 checks)
+OFFLINE CHECKS OK (42 checks)
 [ok] SQLite quick check excludes the implicit rowid column
 [ok] event table exposes exactly the 17 documented columns
 [ok] event table has no raw IP or full user-agent column
@@ -54,7 +54,7 @@ OFFLINE CHECKS OK (41 checks)
 [ok] invalid, IP-literal or unlisted referrers are dropped to empty
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
-[ok] visitor id is a stable 32 hex hash of ip, ua and salt
+[ok] visitor id is a stable 64 hex hash of ip, ua and salt
 [ok] visitor id is SHA-256 over separate IP and UA hashes plus the salt
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
@@ -86,7 +86,7 @@ OFFLINE CHECKS OK (41 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-........................................................................ [ 69%]
-...............................                                          [100%]
-103 passed in 28.01s
-OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=103 passed)
+........................................................................ [ 65%]
+......................................                                   [100%]
+110 passed in 28.20s
+OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=110 passed)

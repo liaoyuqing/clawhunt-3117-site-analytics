@@ -104,3 +104,9 @@ envelope.
   visitors across UTC days.
 - A Redis dump alone does not reveal the salts and cannot reproduce visitor
   ids: each value is authenticated ciphertext tied to a key outside Redis.
+- If `SALT_AT_REST_KEY` leaks, the attacker still needs a Redis dump and must
+  decrypt it during the same UTC day: the salt expires at the next midnight
+  (+60s), so cross-day linkage is impossible and only same-day candidate-IP
+  probing against a stolen dump is in scope.  The key is injected only from the
+  deployment secret store, never stored in the image, repository or logs;
+  rotate it with `SALT_AT_REST_KEY_PREVIOUS` and a short dual-key window.

@@ -243,16 +243,16 @@ def main() -> int:
               and clean_utm({"utm_source": "ok-value_1.2"}) == {"source": "ok-value_1.2"})
 
         first = visitor_id("192.0.2.1", "Browser/A", SALT)
-        check("visitor id is a stable 32 hex hash of ip, ua and salt",
+        check("visitor id is a stable 64 hex hash of ip, ua and salt",
               first == visitor_id("192.0.2.1", "Browser/A", SALT)
               and first != visitor_id("192.0.2.1", "Browser/A", SALT + "x")
-              and len(first) == 32
+              and len(first) == 64
               and all(char in "0123456789abcdef" for char in first))
         ip_hash = hashlib.sha256(b"192.0.2.1").hexdigest()
         ua_hash = hashlib.sha256(b"Browser/A").hexdigest()
         expected = hashlib.sha256(
             (ip_hash + ua_hash + SALT).encode("utf-8")
-        ).hexdigest()[:32]
+        ).hexdigest()
         check("visitor id is SHA-256 over separate IP and UA hashes plus the salt",
               first == expected and "192.0.2.1" not in first, first)
         check("visitor id changes per component and when the salt rotates",

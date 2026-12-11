@@ -45,7 +45,7 @@ class SiteAnalyticsEvent(Base):
     org_id: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
     site_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
     event_name: Mapped[str] = mapped_column(String(32), nullable=False)
-    visitor_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    visitor_id: Mapped[str] = mapped_column(String(64), nullable=False)
     path: Mapped[str] = mapped_column(String(512), nullable=False, default="/")
     referrer_domain: Mapped[str | None] = mapped_column(String(255))
     utm: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
