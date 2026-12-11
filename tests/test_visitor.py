@@ -10,7 +10,7 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 import app.services.visitor as visitor_module
-from app.config import ConfigError, get_settings, require_salt_at_rest_key
+from app.config import ConfigError, Settings, resolve_salt_keys
 from app.services.visitor import (
     InMemorySaltStore,
     RedisSaltStore,
@@ -79,13 +79,13 @@ def test_in_memory_store_reuses_one_salt_per_utc_day():
 def test_redis_store_writes_an_encrypted_envelope_not_the_salt():
     now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     redis = FakeRedis(now)
-    cipher = SaltCipher(TEST_KEY)
+    cipher = SaltCipher.from_single_key(TEST_KEY)
     store = RedisSaltStore(redis, cipher)
     salt = store.get_or_create(DAY)
     key = SALT_KEY_PREFIX + DAY.isoformat()
     raw = redis.values[key]
     assert raw != salt
-    assert raw.startswith("v1:")
+    assert raw.startswith(f"v1:{cipher.primary_key_id}:")
     assert salt not in raw
     assert cipher.decrypt(raw) == salt
     assert len(salt) == 64 and len(bytes.fromhex(salt)) == 32
@@ -95,39 +95,89 @@ def test_redis_store_writes_an_encrypted_envelope_not_the_salt():
     assert len(redis.set_calls) == 1
 
 
-def test_redis_dump_cannot_be_decrypted_without_the_master_key():
+def test_redis_dump_cannot_be_decrypted_without_the_wrapping_key():
     redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
-    RedisSaltStore(redis, SaltCipher(TEST_KEY)).get_or_create(DAY)
+    RedisSaltStore(redis, SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
     raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
-    with pytest.raises(SaltStoreError, match="cannot be decrypted"):
-        SaltCipher(b"\x22" * 32).decrypt(raw)
+    with pytest.raises(SaltStoreError, match="unknown key id"):
+        SaltCipher.from_single_key(b"\x22" * 32).decrypt(raw)
     with pytest.raises(SaltStoreError, match="not an encrypted envelope"):
-        SaltCipher(TEST_KEY).decrypt("plaintext-salt")
+        SaltCipher.from_single_key(TEST_KEY).decrypt("plaintext-salt")
 
 
-def test_a_missing_or_short_master_key_is_refused(monkeypatch):
+def test_default_key_is_derived_from_database_url_without_an_override():
+    settings = Settings(
+        database_url="postgresql+psycopg://analytics@db:5432/site_analytics",
+        salt_at_rest_key="",
+        salt_at_rest_key_previous="",
+    )
+    primary_id, keys = resolve_salt_keys(settings)
+    assert primary_id.startswith("db:")
+    assert set(keys) == {primary_id}
+    assert len(keys[primary_id]) == 32
+    cipher = SaltCipher.from_settings(settings)
+    token = cipher.encrypt("daily-salt")
+    assert token.startswith("v1:db:")
+    assert cipher.decrypt(token) == "daily-salt"
+
+
+def test_short_or_malformed_configured_key_is_refused():
     with pytest.raises(ConfigError, match="exactly 32 bytes"):
-        SaltCipher(b"short")
-    monkeypatch.setenv("SALT_AT_REST_KEY", "")
-    get_settings.cache_clear()
-    try:
-        with pytest.raises(ConfigError, match="SALT_AT_REST_KEY is required"):
-            require_salt_at_rest_key()
-    finally:
-        monkeypatch.undo()
-        get_settings.cache_clear()
+        SaltCipher.from_single_key(b"short")
+    settings = Settings(
+        database_url="postgresql+psycopg://analytics@db:5432/site_analytics",
+        salt_at_rest_key="not-a-key",
+        salt_at_rest_key_previous="",
+    )
+    with pytest.raises(ConfigError, match="SALT_AT_REST_KEY must be exactly 32 bytes"):
+        resolve_salt_keys(settings)
+
+
+def test_unknown_key_id_regenerates_the_day_salt_and_fails_closed():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    old_cipher = SaltCipher.from_single_key(b"\x11" * 32)
+    old_salt = RedisSaltStore(redis, old_cipher).get_or_create(DAY)
+    old_raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
+    new_cipher = SaltCipher.from_single_key(b"\x22" * 32)
+    store = RedisSaltStore(redis, new_cipher)
+    with pytest.raises(SaltStoreError, match="regenerated salt and failed closed"):
+        store.get_or_create(DAY)
+    new_raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
+    assert new_raw != old_raw
+    assert new_raw.startswith(f"v1:{new_cipher.primary_key_id}:")
+    assert old_salt not in new_raw
+    new_salt = new_cipher.decrypt(new_raw)
+    assert new_salt != old_salt
+    assert store.get_or_create(DAY) == new_salt
+
+
+def test_previous_override_key_is_rewrapped_to_the_primary_key():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    old_key = b"\x11" * 32
+    new_key = b"\x22" * 32
+    old_cipher = SaltCipher.from_single_key(old_key, source="env")
+    old_salt = RedisSaltStore(redis, old_cipher).get_or_create(DAY)
+    old_raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
+    new_cipher = SaltCipher.from_single_key(new_key, source="env", previous=[old_key])
+    store = RedisSaltStore(redis, new_cipher)
+    assert store.get_or_create(DAY) == old_salt
+    new_raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
+    assert new_raw != old_raw
+    assert new_raw.startswith(f"v1:{new_cipher.primary_key_id}:")
+    assert new_cipher.decrypt(new_raw) == old_salt
+    assert redis.set_calls[-1]["nx"] is False
 
 
 def test_redis_ttl_is_at_least_one_second_at_the_utc_boundary():
     now = datetime(2026, 12, 1, 23, 59, 59, 500000, tzinfo=timezone.utc)
     redis = FakeRedis(now)
-    RedisSaltStore(redis, SaltCipher(TEST_KEY)).get_or_create(DAY)
+    RedisSaltStore(redis, SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
     assert redis.set_calls[0]["ex"] == 1
 
 
 def test_redis_store_reuses_an_existing_envelope_without_writing():
     redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
-    cipher = SaltCipher(TEST_KEY)
+    cipher = SaltCipher.from_single_key(TEST_KEY)
     redis.values[SALT_KEY_PREFIX + DAY.isoformat()] = cipher.encrypt("already-stored")
     assert RedisSaltStore(redis, cipher).get_or_create(DAY) == "already-stored"
     assert redis.set_calls == []
@@ -135,7 +185,7 @@ def test_redis_store_reuses_an_existing_envelope_without_writing():
 
 def test_redis_unavailable_raises_instead_of_switching_salt():
     with pytest.raises(SaltStoreError, match="Redis salt store unavailable"):
-        RedisSaltStore(DownRedis(), SaltCipher(TEST_KEY)).get_or_create(DAY)
+        RedisSaltStore(DownRedis(), SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
 
 
 def test_salt_is_runtime_redis_data_never_an_env_secret():
@@ -146,7 +196,9 @@ def test_salt_is_runtime_redis_data_never_an_env_secret():
     assert "secrets.token_hex(SALT_BYTES)" in source
     assert "nx=True" in source and "ex=ttl" in source
     assert "AESGCM" in source and "SALT_CIPHER_PREFIX" in source
-    assert "require_salt_at_rest_key" in source
+    assert "SaltCipher.from_settings" in source
+    assert "regenerated salt and failed closed" in source
+    assert "require_salt_at_rest_key" not in source
     assert "SaltStoreError" in source
 
 

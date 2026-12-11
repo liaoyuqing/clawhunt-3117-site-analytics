@@ -269,23 +269,24 @@ def main() -> int:
         check("daily salt rotates on the next UTC day",
               salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
         redis = _FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
-        cipher = SaltCipher(bytes.fromhex(TEST_KEY))
+        cipher = SaltCipher.from_single_key(bytes.fromhex(TEST_KEY))
         redis_salt = RedisSaltStore(redis, cipher).get_or_create(DAY)
         key = SALT_KEY_PREFIX + DAY.isoformat()
         stored = redis.values[key]
-        check("Redis stores an AES-GCM envelope with TTL to the next UTC midnight",
-              stored.startswith("v1:")
+        check("Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight",
+              stored.startswith(f"v1:{cipher.primary_key_id}:")
+              and cipher.envelope_key_id(stored) == cipher.primary_key_id
               and stored != redis_salt
               and cipher.decrypt(stored) == redis_salt
               and redis.set_calls[0]["ex"] == 43200
               and redis.set_calls[0]["nx"] is True,
               stored[:12])
         try:
-            SaltCipher(b"\x22" * 32).decrypt(stored)
+            SaltCipher.from_single_key(b"\x22" * 32).decrypt(stored)
             wrong_key_rejected = False
         except SaltStoreError:
             wrong_key_rejected = True
-        check("a Redis dump cannot be decrypted without SALT_AT_REST_KEY",
+        check("a Redis dump cannot be decrypted without the wrapping key",
               wrong_key_rejected and redis_salt not in stored)
         try:
             RedisSaltStore(_DownRedis(), cipher).get_or_create(DAY)

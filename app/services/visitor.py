@@ -11,11 +11,20 @@ random value is generated with secrets.token_hex(32) and stored in Redis at
 with a TTL that ends at the next UTC midnight.  The value written to Redis is
 an envelope ciphertext (AES-256-GCM with a random 96-bit nonce), never the
 plaintext salt: a Redis dump alone does not reveal the daily salts and cannot
-re-derive visitor ids.  The wrapping key SALT_AT_REST_KEY is static deployment
-configuration; it is not a salt, never substitutes for the daily salt, and a
-missing key stops the application at startup.  If Redis is unavailable the
-caller gets SaltStoreError and the collector fails closed; it never derives a
-fallback salt from a built-in secret.
+re-derive visitor ids.  The header is ``v1:<key-id>:<base64(nonce||ct)>``; the
+key id selects the wrapping key, so old and new keys can coexist during a
+rotation.
+
+The default wrapping key is derived with HKDF-SHA256 from the already required
+DATABASE_URL, so there is no new mandatory secret.  SALT_AT_REST_KEY is only
+an optional override for deployments that keep the Redis key material separate
+from the database credential.  If the key that wrote an envelope is not in the
+ring, the store discards the unusable envelope, generates a fresh daily salt,
+stores only its ciphertext and fails that request closed (503); it never falls
+back to plaintext or keeps using the old salt.  If the old key is configured as
+SALT_AT_REST_KEY_PREVIOUS, the salt is decrypted and immediately re-wrapped
+with the primary key instead.  If Redis is unavailable the caller gets
+SaltStoreError and the collector fails closed.
 """
 from __future__ import annotations
 
@@ -24,13 +33,14 @@ import hashlib
 import hmac
 import os
 import secrets
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.config import ConfigError, get_settings, require_salt_at_rest_key
+from app.config import ConfigError, Settings, get_settings, resolve_salt_keys, salt_key_id
 
 SALT_KEY_PREFIX = "visitor:salt:"
 SALT_BYTES = 32
@@ -40,7 +50,7 @@ SALT_NONCE_BYTES = 12
 
 
 class SaltStoreError(RuntimeError):
-    """The Redis salt store is unavailable or returned no value."""
+    """The Redis salt store is unavailable or returned no usable value."""
 
 
 def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
@@ -72,36 +82,83 @@ def _as_text(value: object) -> str:
 
 
 class SaltCipher:
-    """AES-256-GCM envelope for the plaintext salt before it reaches Redis."""
+    """AES-256-GCM envelope for the plaintext salt before it reaches Redis.
 
-    def __init__(self, master_key: bytes) -> None:
-        if len(master_key) != 32:
-            raise ConfigError("SALT_AT_REST_KEY must decode to exactly 32 bytes")
-        self._aead = AESGCM(master_key)
+    A key ring is used instead of a single key: the primary key encrypts new
+    values, while a previous key can still decrypt during an override
+    rotation.  The ``v1:<key-id>:`` header lets decryption pick the exact key
+    and lets the store detect that a value should be re-wrapped.
+    """
 
-    def encrypt(self, salt: str) -> str:
-        nonce = os.urandom(SALT_NONCE_BYTES)
-        sealed = self._aead.encrypt(nonce, salt.encode("utf-8"), SALT_CIPHER_AAD)
-        token = base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
-        return SALT_CIPHER_PREFIX + token
+    def __init__(self, keys: Mapping[str, bytes], primary_key_id: str) -> None:
+        for key in keys.values():
+            if len(key) != 32:
+                raise ConfigError("salt wrapping keys must decode to exactly 32 bytes")
+        if primary_key_id not in keys:
+            raise ConfigError("the primary salt key is missing from the key ring")
+        self._keys = dict(keys)
+        self.primary_key_id = primary_key_id
 
-    def decrypt(self, token: str) -> str:
+    @classmethod
+    def from_single_key(
+        cls,
+        key: bytes,
+        *,
+        source: str = "test",
+        previous: Iterable[bytes] = (),
+    ) -> "SaltCipher":
+        """Build a ring from one primary key plus optional previous keys."""
+        primary_id = salt_key_id(source, key)
+        keys = {primary_id: key}
+        for old_key in previous:
+            keys.setdefault(salt_key_id("env", old_key), old_key)
+        return cls(keys, primary_id)
+
+    @classmethod
+    def from_settings(cls, settings: Settings | None = None) -> "SaltCipher":
+        """Build the production ring; no override means derive from DATABASE_URL."""
+        primary_id, keys = resolve_salt_keys(settings)
+        return cls(keys, primary_id)
+
+    def _split(self, token: str) -> tuple[str, str]:
         text = _as_text(token)
         if not text.startswith(SALT_CIPHER_PREFIX):
             raise SaltStoreError("stored salt is not an encrypted envelope")
+        key_id, separator, payload = text[len(SALT_CIPHER_PREFIX):].rpartition(":")
+        if not separator or not key_id or not payload:
+            raise SaltStoreError("stored salt envelope has no key id")
+        return key_id, payload
+
+    def envelope_key_id(self, token: str) -> str:
+        key_id, _ = self._split(token)
+        return key_id
+
+    def encrypt(self, salt: str) -> str:
+        nonce = os.urandom(SALT_NONCE_BYTES)
+        sealed = AESGCM(self._keys[self.primary_key_id]).encrypt(
+            nonce, salt.encode("utf-8"), SALT_CIPHER_AAD
+        )
+        token = base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
+        return f"{SALT_CIPHER_PREFIX}{self.primary_key_id}:{token}"
+
+    def decrypt(self, token: str) -> str:
+        key_id, payload = self._split(token)
+        key = self._keys.get(key_id)
+        if key is None:
+            raise SaltStoreError("stored salt was wrapped with an unknown key id")
         try:
-            raw = base64.urlsafe_b64decode(text[len(SALT_CIPHER_PREFIX):].encode("ascii"))
+            raw = base64.urlsafe_b64decode(payload.encode("ascii"))
         except Exception as exc:
             raise SaltStoreError("stored salt envelope is malformed") from exc
         if len(raw) <= SALT_NONCE_BYTES:
             raise SaltStoreError("stored salt envelope is truncated")
         try:
-            plain = self._aead.decrypt(
+            plain = AESGCM(key).decrypt(
                 raw[:SALT_NONCE_BYTES], raw[SALT_NONCE_BYTES:], SALT_CIPHER_AAD
             )
         except (InvalidTag, ValueError) as exc:
             raise SaltStoreError(
-                "stored salt cannot be decrypted with the configured SALT_AT_REST_KEY"
+                "stored salt cannot be decrypted with the configured salt key"
             ) from exc
         try:
             return plain.decode("utf-8")
@@ -132,15 +189,36 @@ class RedisSaltStore:
             microsecond=microseconds
         )
 
+    def _ttl(self, day: date) -> int:
+        return max(1, int((_next_utc_midnight(day) - self.server_now()).total_seconds()))
+
     def get_or_create(self, day: date) -> str:
         key = f"{SALT_KEY_PREFIX}{day.isoformat()}"
         try:
             existing = self._client.get(key)
             if existing:
-                return self._cipher.decrypt(_as_text(existing))
+                stored_text = _as_text(existing)
+                try:
+                    salt = self._cipher.decrypt(stored_text)
+                except SaltStoreError:
+                    # Rotation or corruption: never serve the old salt and
+                    # never fall back to plaintext.  Replace the unusable
+                    # envelope with a fresh ciphertext, then fail this call
+                    # closed; the next request can use the new daily salt.
+                    replacement = self._cipher.encrypt(secrets.token_hex(SALT_BYTES))
+                    self._client.set(key, replacement, ex=self._ttl(day))
+                    raise SaltStoreError(
+                        "stored daily salt cannot be decrypted; regenerated salt and failed closed"
+                    )
+                if self._cipher.envelope_key_id(stored_text) != self._cipher.primary_key_id:
+                    # A previous key is still in the ring: re-wrap in place.
+                    self._client.set(
+                        key, self._cipher.encrypt(salt), ex=self._ttl(day)
+                    )
+                return salt
             candidate = secrets.token_hex(SALT_BYTES)
             encrypted = self._cipher.encrypt(candidate)
-            ttl = max(1, int((_next_utc_midnight(day) - self.server_now()).total_seconds()))
+            ttl = self._ttl(day)
             self._client.set(key, encrypted, nx=True, ex=ttl)
             stored = self._client.get(key)
         except SaltStoreError:
@@ -170,7 +248,7 @@ class InMemorySaltStore:
 
 
 def get_salt_store() -> SaltStore:
-    """Build the production Redis store from the environment URL and key."""
+    """Build the production Redis store without requiring a new secret."""
     try:
         from redis import Redis
 
@@ -180,9 +258,11 @@ def get_salt_store() -> SaltStore:
             socket_connect_timeout=1.0,
             socket_timeout=1.0,
         )
-        cipher = SaltCipher(require_salt_at_rest_key())
-    except ConfigError:
-        raise
+        cipher = SaltCipher.from_settings()
+    except ConfigError as exc:
+        # A malformed optional override fails closed at request time instead
+        # of introducing a startup requirement.
+        raise SaltStoreError("salt wrapping key configuration is invalid") from exc
     except Exception as exc:
         raise SaltStoreError("Redis salt store configuration is invalid") from exc
     return RedisSaltStore(client, cipher)

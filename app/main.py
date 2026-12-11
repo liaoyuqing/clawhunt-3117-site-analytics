@@ -4,13 +4,12 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from app.api import collect, summary
-from app.config import require_salt_at_rest_key
 from app.logging_redaction import install_log_redaction
 
 
 def create_app() -> FastAPI:
-    # Fail fast: salts stored in Redis are useless without the wrapping key.
-    require_salt_at_rest_key()
+    # No startup secret is required: the salt wrapping key is derived from
+    # DATABASE_URL unless the optional SALT_AT_REST_KEY override is set.
     install_log_redaction()
     app = FastAPI(title="Site analytics (self-hosted)", version="0.1.0")
     app.include_router(collect.router)

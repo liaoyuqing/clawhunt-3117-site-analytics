@@ -22,9 +22,9 @@ if PG_AVAILABLE:
         raise RuntimeError("refusing to reset a database that is not dedicated to this order")
     os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
-# Test-only wrapping key (64 hex characters).  A real deployment generates its
-# own with scripts/gen_salt_key.py and keeps it outside the repository.
-os.environ.setdefault("SALT_AT_REST_KEY", "22" * 32)
+# No SALT_AT_REST_KEY is set here on purpose: the default wrapping key is
+# derived from DATABASE_URL, so the suite also proves the application starts
+# without a new mandatory secret.
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/15")
 os.environ.setdefault(
     "REGISTERED_SITE_IDS",

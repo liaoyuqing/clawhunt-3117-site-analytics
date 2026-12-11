@@ -22,7 +22,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("offline_checks.py", "offline_e2e.py")
-STRIPPED = {"TEST_DATABASE_URL", "DATABASE_URL", "REDIS_URL", "SALT_AT_REST_KEY"}
+STRIPPED = {
+    "TEST_DATABASE_URL",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "SALT_AT_REST_KEY",
+    "SALT_AT_REST_KEY_PREVIOUS",
+}
 COUNT = re.compile(r"OFFLINE (?:CHECKS|E2E) OK \((\d+) checks\)")
 
 

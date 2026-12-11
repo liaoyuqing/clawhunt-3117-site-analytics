@@ -24,7 +24,7 @@
 [ok] site registry and origin allowlist are configuration, not constants
 [ok] startup installs log redaction for client addresses
 [ok] no third-party analytics SDK is referenced
-[ok] Redis and AES-GCM dependencies plus the env wrapping key are declared
+[ok] Redis/AES-GCM dependencies and the optional override are declared
 [ok] offline_e2e imports the purge task and visitor store
 [ok] real PG purge test drops an expired partition and reruns idempotently
 [ok] migration DDL never declares an IP or user-agent column
@@ -32,11 +32,12 @@
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
 [ok] visitor id is 32 lowercase hex and stable within one daily salt
 [ok] visitor id changes when the daily salt rotates, with the same IP and UA
-[ok] Redis salt is stored as an AES-GCM envelope, never as plaintext
+[ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
+[ok] default salt key derives from DATABASE_URL without a required new secret
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] offline entrypoint and PG skip path are present
-OFFLINE CHECKS OK (38 checks)
+OFFLINE CHECKS OK (39 checks)
 [ok] SQLite quick check excludes the implicit rowid column
 [ok] event table exposes exactly the 17 documented columns
 [ok] event table has no raw IP or full user-agent column
@@ -54,8 +55,8 @@ OFFLINE CHECKS OK (38 checks)
 [ok] visitor id changes when only the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates on the next UTC day
-[ok] Redis stores an AES-GCM envelope with TTL to the next UTC midnight
-[ok] a Redis dump cannot be decrypted without SALT_AT_REST_KEY
+[ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight
+[ok] a Redis dump cannot be decrypted without the wrapping key
 [ok] Redis outage raises SaltStoreError instead of switching salt
 [ok] server-side privacy signals are parsed independently
 [ok] registered site ids are required, the default stays accepted
@@ -81,4 +82,4 @@ OFFLINE CHECKS OK (38 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-OFFLINE VERIFY OK (checks=38, e2e=43)
+OFFLINE VERIFY OK (checks=39, e2e=43)

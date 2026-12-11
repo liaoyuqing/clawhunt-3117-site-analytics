@@ -15,8 +15,8 @@
 [ok] visitor id changes when only the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates on the next UTC day
-[ok] Redis stores an AES-GCM envelope with TTL to the next UTC midnight
-[ok] a Redis dump cannot be decrypted without SALT_AT_REST_KEY
+[ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight
+[ok] a Redis dump cannot be decrypted without the wrapping key
 [ok] Redis outage raises SaltStoreError instead of switching salt
 [ok] server-side privacy signals are parsed independently
 [ok] registered site ids are required, the default stays accepted

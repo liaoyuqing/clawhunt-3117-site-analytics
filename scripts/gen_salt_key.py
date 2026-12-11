@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the static master key that wraps the daily salts in Redis.
+"""Generate an optional override key for the Redis salt envelope.
 
 This is NOT the daily salt and must not be reused as one: the salt itself is
 still generated per UTC day and stored only in Redis (envelope-encrypted).
-The key belongs in the deployment secret store / .env, never in the repo.
+Without this override the application derives the wrapping key from
+DATABASE_URL, so no new secret is required. The generated value belongs in the
+deployment secret store / .env, never in the repo.
 
     python scripts/gen_salt_key.py            # base64url key only
     python scripts/gen_salt_key.py --dotenv   # SALT_AT_REST_KEY=<key>

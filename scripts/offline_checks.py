@@ -40,8 +40,9 @@ def main() -> int:
     from sqlalchemy import create_engine
     from sqlalchemy import inspect as sqla_inspect
 
+    from app.config import Settings, resolve_salt_keys
     from app.models import Base
-    from app.services.visitor import visitor_id
+    from app.services.visitor import SaltCipher, visitor_id
     from app.tasks.purge_old_events import plan_partitions
 
     migration = read("alembic/versions/20261211_0001_site_analytics.py")
@@ -220,11 +221,12 @@ def main() -> int:
     check("no third-party analytics SDK is referenced", hits == [], ", ".join(hits))
     requirements = read("requirements.txt")
     check(
-        "Redis and AES-GCM dependencies plus the env wrapping key are declared",
+        "Redis/AES-GCM dependencies and the optional override are declared",
         "redis==" in requirements.lower()
         and "cryptography==" in requirements.lower()
         and "redis_url" in config
         and "salt_at_rest_key" in config
+        and "salt_at_rest_key_previous" in config
         and "VISITOR_SALT_SECRET" not in config,
     )
     check(
@@ -284,11 +286,29 @@ def main() -> int:
         visitor_id("198.51.100.7", "Browser/Offline", day_two) != first,
     )
     check(
-        "Redis salt is stored as an AES-GCM envelope, never as plaintext",
+        "Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext",
         "AESGCM" in visitor
         and "SALT_CIPHER_PREFIX" in visitor
         and "self._cipher.encrypt(candidate)" in visitor
-        and "require_salt_at_rest_key" in visitor,
+        and "SaltCipher.from_settings" in visitor
+        and "envelope_key_id" in visitor,
+    )
+    default_settings = Settings(
+        database_url="postgresql+psycopg://postgres@localhost:5432/site_analytics",
+        salt_at_rest_key="",
+        salt_at_rest_key_previous="",
+    )
+    primary_id, key_ring = resolve_salt_keys(default_settings)
+    default_cipher = SaltCipher.from_settings(default_settings)
+    check(
+        "default salt key derives from DATABASE_URL without a required new secret",
+        primary_id.startswith("db:")
+        and len(key_ring) == 1
+        and default_cipher.decrypt(default_cipher.encrypt("offline")) == "offline"
+        and "HKDF" in config
+        and "require_salt_at_rest_key" not in config
+        and "require_salt_at_rest_key" not in entry
+        and "require_salt_at_rest_key" not in visitor,
     )
     check(
         "referrer is reduced to a hostname and utm values are allowlisted",
