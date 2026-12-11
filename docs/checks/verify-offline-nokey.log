@@ -1,0 +1,1 @@
+OFFLINE VERIFY FAILED (SALT_AT_REST_KEY: SALT_AT_REST_KEY is required: set a 32-byte key (64 hex characters or base64) in the environment; generate one with `python scripts/gen_salt_key.py --dotenv`)

@@ -105,20 +105,26 @@ def test_redis_dump_cannot_be_decrypted_without_the_wrapping_key():
         SaltCipher.from_single_key(TEST_KEY).decrypt("plaintext-salt")
 
 
-def test_default_key_is_derived_from_database_url_without_an_override():
+def test_required_environment_key_is_the_only_default():
     settings = Settings(
         database_url="postgresql+psycopg://analytics@db:5432/site_analytics",
-        salt_at_rest_key="",
+        salt_at_rest_key="11" * 32,
         salt_at_rest_key_previous="",
     )
     primary_id, keys = resolve_salt_keys(settings)
-    assert primary_id.startswith("db:")
+    assert primary_id == hashlib.sha256(bytes.fromhex("11" * 32)).hexdigest()[:8]
     assert set(keys) == {primary_id}
     assert len(keys[primary_id]) == 32
     cipher = SaltCipher.from_settings(settings)
     token = cipher.encrypt("daily-salt")
-    assert token.startswith("v1:db:")
+    assert token.startswith(f"v1:{primary_id}:")
     assert cipher.decrypt(token) == "daily-salt"
+
+
+def test_missing_environment_key_is_refused():
+    settings = Settings(salt_at_rest_key="", salt_at_rest_key_previous="")
+    with pytest.raises(ConfigError, match="SALT_AT_REST_KEY is required"):
+        resolve_salt_keys(settings)
 
 
 def test_short_or_malformed_configured_key_is_refused():
@@ -155,10 +161,10 @@ def test_previous_override_key_is_rewrapped_to_the_primary_key():
     redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
     old_key = b"\x11" * 32
     new_key = b"\x22" * 32
-    old_cipher = SaltCipher.from_single_key(old_key, source="env")
+    old_cipher = SaltCipher.from_single_key(old_key)
     old_salt = RedisSaltStore(redis, old_cipher).get_or_create(DAY)
     old_raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
-    new_cipher = SaltCipher.from_single_key(new_key, source="env", previous=[old_key])
+    new_cipher = SaltCipher.from_single_key(new_key, previous=[old_key])
     store = RedisSaltStore(redis, new_cipher)
     assert store.get_or_create(DAY) == old_salt
     new_raw = redis.values[SALT_KEY_PREFIX + DAY.isoformat()]
@@ -199,6 +205,8 @@ def test_salt_is_runtime_redis_data_never_an_env_secret():
     assert "SaltCipher.from_settings" in source
     assert "regenerated salt and failed closed" in source
     assert "require_salt_at_rest_key" not in source
+    assert "HKDF" not in source
+    assert "derive_salt_key" not in source
     assert "SaltStoreError" in source
 
 

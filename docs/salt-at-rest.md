@@ -9,62 +9,65 @@ an AES-256-GCM envelope:
 v1:<key-id>:base64(nonce || AES-256-GCM(plaintext salt, key))
 ```
 
-`key-id` is `db:<sha256(key)[:8]>` for the default key and
-`env:<sha256(key)[:8]>` for an override.  The id is not secret and only selects
-the key; it is not part of the AAD, so a changed id simply selects a different
-key and normally fails tag verification.
+`key-id` is `sha256(key)[:8]` (8 lowercase hex characters).  The id is not
+secret and only selects the key.  Unknown ids, bad tags, legacy envelopes
+without an id and malformed payloads are never treated as plaintext.
 
-## Default: no new secret
+## Required key
 
-The default wrapping key is derived from the already required `DATABASE_URL`:
+`SALT_AT_REST_KEY` is required and must decode to exactly 32 bytes (64 hex
+characters or urlsafe base64).  It is deliberately **not** derived from
+`DATABASE_URL`: the envelope key and the database credential are independent,
+so a database credential leak does not expose the Redis salt envelope and there
+is no secret reuse through HKDF.  Generate it once:
 
-```text
-HKDF-SHA256(
-    ikm  = DATABASE_URL as UTF-8,
-    salt = b"site-analytics/salt-at-rest",
-    info = b"v1",
-    length = 32,
-)
+```bash
+python scripts/gen_salt_key.py --dotenv >> .env
 ```
 
-There is no `SALT_AT_REST_KEY` requirement and no startup failure when it is
-empty.  A Redis dump alone cannot reveal the salt without the database
-credential and the HKDF constants.  Rotating the database credential rotates the
-wrapping key because the derived key changes.
-
-## Optional override
-
-`SALT_AT_REST_KEY` (64 hex characters or urlsafe base64, exactly 32 bytes) can
-be set to keep the Redis key material separate from the database credential.
-When present it is the primary key.  `SALT_AT_REST_KEY_PREVIOUS` is read-only and
-exists only for the rotation window.  Both are optional; a malformed configured
-override fails closed with a `SaltStoreError`/503 rather than silently falling
-back.
+`create_app()` calls `require_salt_at_rest_key()` before building the app.  A
+missing key prints an actionable `application startup aborted: SALT_AT_REST_KEY
+is required ... generate one with python scripts/gen_salt_key.py` message and
+exits; a malformed key reports the 32-byte requirement.  The key belongs in the
+deployment secret manager or `.env`, never in the repository.
 
 ## Rotation contract
 
-### Default mode: rotate `DATABASE_URL`
+### Standard rotation: new key plus previous key
 
-1. New envelopes are written with a new `db:<hash>` key id.
-2. An existing envelope with the old key id cannot be decrypted; the store
-   discards it, generates a fresh day salt, writes only the new ciphertext and
-   raises `SaltStoreError`.
-3. The collector returns `503` before inserting any row.  No plaintext is
-   written, no old salt is used, and no fallback to plaintext exists.
-4. The next request reads the new ciphertext and continues.  Only same-day
-   visitor continuity is lost; the previous day is already a different random
-   salt, so there is no cross-day linkage.
+1. Generate a new `SALT_AT_REST_KEY` and put the old value in
+   `SALT_AT_REST_KEY_PREVIOUS`.  Deploy once.
+2. New writes use the new primary key.  Reads try the primary key first, then
+   the previous key.  A salt opened with the previous key is immediately
+   re-wrapped with the primary key and written back with the remaining TTL, so
+   one read pass migrates the day salt.
+3. Remove `SALT_AT_REST_KEY_PREVIOUS` and deploy again.  Removing it is safe
+   after the read pass because every value the process touched now carries the
+   new key id.
 
-### Override mode: new key plus previous key
+### If both configured keys fail
 
-1. Set the new `SALT_AT_REST_KEY` and put the old value in
-   `SALT_AT_REST_KEY_PREVIOUS`.  Restart/deploy once.
-2. Reads try the primary `env:<hash>` key first, then the previous key.  A salt
-   opened with the previous key is immediately re-wrapped with the primary key
-   and written back with the remaining TTL.  One read pass migrates the day salt.
-3. After the pass, remove `SALT_AT_REST_KEY_PREVIOUS`.
-4. If both overrides are removed, the derived `db:<hash>` key is primary; an old
-   `env:<hash>` envelope is unknown and follows the fail-closed path above.
+If the envelope was written by a key that is neither the current nor the
+previous key (for example the rotation window closed before a value was read),
+the store cannot decrypt it.  It then:
+
+1. generates a fresh random day salt;
+2. writes only that salt's ciphertext with the current key and the remaining
+   TTL;
+3. raises `SaltStoreError`, so the collector returns `503` with
+   `Retry-After: 1` **before inserting any row**.
+
+It never falls back to plaintext and never keeps using the old salt.  The next
+request reads the new ciphertext.  Only same-day visitor continuity is lost;
+the previous day already used a different random salt, so there is no cross-day
+linkage.
+
+### Removing the key entirely
+
+There is no derived fallback.  Without `SALT_AT_REST_KEY` the application does
+not start, and `scripts/verify_offline.py` refuses to run.  This is deliberate:
+a missing key must not silently produce an unprotected or predictable salt
+envelope.
 
 ## Failure rules
 
@@ -76,3 +79,5 @@ back.
   process memory for the current request and is never logged or persisted.
 - The per-day salt is random and independent; losing one day does not link
   visitors across UTC days.
+- A Redis dump alone does not reveal the salts and cannot reproduce visitor
+  ids: each value is authenticated ciphertext tied to a key outside Redis.

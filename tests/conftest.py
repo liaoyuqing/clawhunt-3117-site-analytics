@@ -22,9 +22,10 @@ if PG_AVAILABLE:
         raise RuntimeError("refusing to reset a database that is not dedicated to this order")
     os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
-# No SALT_AT_REST_KEY is set here on purpose: the default wrapping key is
-# derived from DATABASE_URL, so the suite also proves the application starts
-# without a new mandatory secret.
+# SALT_AT_REST_KEY is required at startup.  The suite supplies a fixed test-only
+# key (64 hex characters); tests that exercise the missing-key path remove it
+# with monkeypatch and clear the settings cache.
+os.environ.setdefault("SALT_AT_REST_KEY", "11" * 32)
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/15")
 os.environ.setdefault(
     "REGISTERED_SITE_IDS",

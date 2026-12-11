@@ -32,13 +32,14 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `scripts/verify_offline.py` | one command that runs both offline checks in a clean environment |
 | `scripts/offline_checks.py` | static checks without a database (39 checks) |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (43 checks) |
-| `scripts/gen_salt_key.py` | generates the optional `SALT_AT_REST_KEY` override (32 bytes, base64) |
+| `scripts/gen_salt_key.py` | generates the required `SALT_AT_REST_KEY` (32 bytes, base64) |
 | `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe; prints SKIP and exits 0 when `TEST_DATABASE_URL` is absent |
 | `scripts/log_redaction_demo.py` | deterministic evidence run for access-log redaction |
 | `scripts/selftest.sh` / `scripts/selftest.ps1` | compose up, migrate, pytest, migrate down |
 | `docker-compose.yml` | disposable PostgreSQL 16 for the self test |
 | `docs/checks/` | captured test output used by the delivery report |
-| `docs/salt-at-rest.md` | default derivation and rotation contract for the Redis salt envelope |
+| `docs/salt-at-rest.md` | required key and rotation contract for the Redis salt envelope |
+| `docs/sql-dialects.md` | why AC4 is not only SQLite: the three core statements compile and run on both dialects |
 
 ## Quick start
 
@@ -47,6 +48,8 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
+# generate the required wrapping key and append it to .env:
+python scripts/gen_salt_key.py --dotenv >> .env
 # edit DATABASE_URL / REDIS_URL in .env for this deployment
 # the app reads the process environment, not the file by itself:
 # POSIX: set -a; . ./.env; set +a    Windows: set the variables in the service
@@ -54,17 +57,17 @@ alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-No new secret is required.  The AES-256-GCM key that wraps the daily salts is
-derived with HKDF-SHA256 from the already required `DATABASE_URL` (salt
-`site-analytics/salt-at-rest`, info `v1`).  `SALT_AT_REST_KEY` is only an
-optional 32-byte override for deployments that keep the Redis key material
-separate from the database credential; when absent the application starts and
-uses the derived key.  It is not a salt and never substitutes for one.  The
-rotation contract is in `docs/salt-at-rest.md`: the default rotates with the
-database credential, while an override rotation accepts the old key as
-`SALT_AT_REST_KEY_PREVIOUS` and re-wraps old envelopes on read.  An envelope
-that cannot be opened is discarded, the day salt is regenerated, and that
-request fails closed (503) with no rows and no plaintext.
+`SALT_AT_REST_KEY` is **required**.  It is the 32-byte AES-256-GCM key that
+wraps each daily salt before Redis stores it (64 hex characters or urlsafe
+base64).  It is not a salt and never substitutes for one, and it is
+deliberately separate from `DATABASE_URL`, so a database credential leak does
+not expose the Redis salt envelope.  Generate it once with
+`python scripts/gen_salt_key.py --dotenv`; missing or malformed keys abort
+startup with an actionable message.  The rotation contract is in
+`docs/salt-at-rest.md`: set the new key and put the old one in
+`SALT_AT_REST_KEY_PREVIOUS`; reads re-wrap old envelopes with the new key.  If
+both configured keys fail, the day salt is regenerated, only its ciphertext is
+written, and that request fails closed (503) with no rows and no plaintext.
 
 ```bash
 cd site-web
@@ -83,7 +86,9 @@ pytest
 
 Without `TEST_DATABASE_URL` the same `pytest` command exits 0 and skips only
 the PostgreSQL tests; the offline tests still run.  The test fixture refuses
-to reset a database whose name does not contain `3117`.
+to reset a database whose name does not contain `3117`.  The captured PG16 run
+is `docs/checks/pytest-pg16.log`; it starts with the real `SELECT version()`
+line.  The same commands are listed in `docs/sql-dialects.md`.
 
 ## One-command verification
 
@@ -91,21 +96,25 @@ Three tiers, from no database at all to the full suite:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `python scripts/verify_offline.py` | Python only | runs both offline tiers in a clean environment and prints `OFFLINE VERIFY OK (checks=39, e2e=43)`; this is sufficient to review AC2 and the retention rule without PostgreSQL |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | requires the real key, runs both offline tiers and prints `OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)`; sufficient to review AC2, AC4's SQLite tier and the retention rule without PostgreSQL |
 | `python scripts/offline_checks.py` | Python only | 39 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist, privacy branches, PV/UV source, visitor hash, envelope encryption, referrer/utm rules, context-anchored secret redaction, pure retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: runs both offline tiers and the full pytest suite, then prints `OFFLINE VERIFY OK (mode=postgres, checks=39, e2e=43, pytest=90 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
 
 Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (39 checks)`,
 `OFFLINE E2E OK (43 checks)`) and exit non-zero on the first failure.
-`verify_offline.py` strips `DATABASE_URL`, `TEST_DATABASE_URL`, `REDIS_URL`,
-`SALT_AT_REST_KEY` and `SALT_AT_REST_KEY_PREVIOUS` from the child environment,
-which proves the offline path needs no external service and that the default
-key derives from the built-in database URL.  The self test honours an existing
-`TEST_DATABASE_URL` and skips the container; the PostgreSQL tests are an extra
-authoritative layer, not the only proof.
+`verify_offline.py` first validates `SALT_AT_REST_KEY` and fails with the
+actionable startup message when it is absent or malformed; it strips
+`DATABASE_URL` and `REDIS_URL` from the child environment, proving the offline
+path needs neither service.  With `TEST_DATABASE_URL` present it prints
+`OFFLINE VERIFY MODE=postgres` and additionally runs the real `pytest -q` suite
+against PostgreSQL 16, reporting the actual passed count.  The self test honours
+an existing `TEST_DATABASE_URL` and skips the container; the PostgreSQL tests
+are an extra authoritative layer, not the only proof.  `tests/test_sql_dialects.py`
+pins that the three core statements are the same object for both dialects.
 
 ## Configuration
 
@@ -116,8 +125,8 @@ hard-coded.
 | --- | --- | --- |
 | `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the daily salt; read from the environment |
-| `SALT_AT_REST_KEY` | empty (derive from `DATABASE_URL`) | optional 32-byte AES-256-GCM override that wraps the daily salts before they reach Redis; generate with `python scripts/gen_salt_key.py --dotenv`, keep outside the repo; never required |
-| `SALT_AT_REST_KEY_PREVIOUS` | empty | previous override accepted during rotation; old envelopes are re-wrapped with the current key on read |
+| `SALT_AT_REST_KEY` | **required, no default** | 32-byte AES-256-GCM key (64 hex or base64) that wraps the daily salts before they reach Redis; must be separate from `DATABASE_URL`; generate with `python scripts/gen_salt_key.py --dotenv`; missing/malformed aborts startup |
+| `SALT_AT_REST_KEY_PREVIOUS` | empty | optional old key, read-only during rotation; old envelopes are re-wrapped with the current key on read |
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
 | `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; the hostnames also form the referrer allowlist; empty denies every presented origin and drops every stored referrer |
@@ -207,34 +216,31 @@ Redis under `visitor:salt:<YYYY-MM-DD>` for all collector processes:
 ```text
 plaintext salt  = secrets.token_hex(32)          # 64 hex chars = 32 bytes
 stored value    = "v1:" + key_id + ":" + base64(nonce || AES-256-GCM(plaintext, key))
-default key     = HKDF-SHA256(DATABASE_URL, salt="site-analytics/salt-at-rest", info="v1")
-key_id          = "db:<sha256(key)[:8]>" or "env:<sha256(key)[:8]>"
+key             = SALT_AT_REST_KEY (required, exactly 32 bytes, from the environment)
+key_id          = sha256(key)[:8]
 TTL             = seconds until the next UTC midnight
 ```
 
 - the ciphertext and TTL are written with Redis `SET ... NX EX`, so the first
   collector creates the value and later collectors decrypt and reuse it; every UTC
   day gets a new random salt and the old key expires at the UTC boundary;
-- **no new required secret**: with no override the 32-byte AES-256-GCM key is
-  derived from the already required `DATABASE_URL`.  `SALT_AT_REST_KEY` is only an
-  optional override (64 hex characters or base64) for deployments that separate
-  the Redis key material from the database credential; `SALT_AT_REST_KEY_PREVIOUS`
-  is read-only during that override rotation;
-- **default rotation = rotate the database credential**: envelopes carry
-  `db:<hash>` key ids, so an old envelope cannot be opened by the new key.  The
-  store discards it, generates a fresh day salt, writes only its ciphertext and
-  raises `SaltStoreError`; the collector returns 503 before inserting any row, so
-  no plaintext and no old salt are ever used.  The next request uses the new day
-  salt; only same-day visitor continuity is lost;
-- **override rotation = new key plus old key**: set the new `SALT_AT_REST_KEY` and
-  the old one as `SALT_AT_REST_KEY_PREVIOUS`; decryption tries the primary key then
-  the previous key, and a value opened with the previous key is immediately
-  re-wrapped with the new key.  One read pass migrates the day salt.  Removing both
-  overrides falls back to the derived key, so an old override envelope fails closed;
+- **the wrapping key is required and independent of `DATABASE_URL`**:
+  `SALT_AT_REST_KEY` must be supplied as a 32-byte secret; it is deliberately not
+  derived from the database credential, so a leaked `DATABASE_URL` does not expose
+  the Redis envelope and there is no secret reuse through HKDF.  Missing or
+  malformed keys abort startup; there is no derived fallback;
+- **rotation = new key plus previous key**: set the new `SALT_AT_REST_KEY` and the
+  old one as `SALT_AT_REST_KEY_PREVIOUS`; decryption tries the primary key then the
+  previous key, and a value opened with the previous key is immediately re-wrapped
+  with the new key.  One read pass migrates the day salt, then remove the previous
+  key.  If both configured keys fail, the old day salt is unusable: the store
+  discards it, generates a fresh random salt, writes only its ciphertext and
+  raises `SaltStoreError`; the collector returns 503 before inserting any row.
+  No plaintext and no old salt are ever used;
 - a Redis dump alone does not reveal the salts and cannot reproduce visitor ids:
-  each value is authenticated ciphertext tied to a key outside Redis; the optional
-  override lives in the deployment secret manager / `.env`, never in this
-  repository, and the default key is never stored in Redis either;
+  each value is authenticated ciphertext tied to a key outside Redis.  The key
+  lives in the deployment secret manager / `.env`, never in this repository and
+  never in Redis;
 - the collector takes the UTC date from PostgreSQL `now()` and the TTL clock from
   Redis `TIME`, so moving the process clock cannot extend or replay a salt;
 - if Redis is unavailable, `SaltStoreError` makes the collector return `503` with
@@ -259,7 +265,11 @@ PG16 run is captured in `docs/checks/pg-schema.log`.
 
 `site_analytics_daily` keeps one row per `(site_id, day)` with `pv`, `uv`, and the
 visit/join step counts.  `python -m app.cli aggregate --day YYYY-MM-DD` upserts
-it idempotently; schedule it after UTC midnight.
+it idempotently; schedule it after UTC midnight.  AC4 is not only asserted on
+SQLite: `tests/test_sql_dialects.py` compiles the aggregate, trend and funnel
+statements with both dialects and asserts the same columns, predicates,
+aggregates and grouping; the same statements run under PostgreSQL 16 in the
+pytest tier (`docs/checks/pytest-pg16.log`).  See `docs/sql-dialects.md`.
 
 | Metric | Counted from | Rule |
 | --- | --- | --- |
@@ -335,15 +345,19 @@ rejected rather than treated as global access.
 ## Tests and evidence
 
 - `pytest` without `TEST_DATABASE_URL` exits 0: the offline tests run and the
-  PostgreSQL tests skip (36 passed, 43 skipped on the captured run).  With a
+  PostgreSQL tests skip (47 passed, 43 skipped on the captured run).  With a
   dedicated PostgreSQL 16 database the full suite runs Alembic on a clean
-  schema and reports **79 passed**.
+  schema and reports **90 passed**; `docs/checks/pytest-pg16.log` starts with
+  the real `SELECT version()` line.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under DNT and GPC, zero calls for non-whitelisted events,
   the exact beacon payload, and that no cookie is written (9 tests).
-- `python scripts/verify_offline.py` is the review entry point for AC2 and the
-  retention rule; it strips database/Redis/key variables from the child
-  environment and prints `OFFLINE VERIFY OK (checks=39, e2e=43)`.
+- `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the review entry
+  point for AC2, AC4 and the retention rule.  It validates the required key,
+  strips only `DATABASE_URL`/`REDIS_URL` from the child environment and prints
+  `OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)`.  With
+  `TEST_DATABASE_URL` it prints `MODE=postgres`, runs the full pytest suite and
+  prints the real passed count.
 - `python scripts/offline_checks.py` (39 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
   model on SQLite, checks the visitor hash and envelope-encryption code, the
@@ -357,24 +371,29 @@ rejected rather than treated as global access.
   retention plan and idempotence, the fail-closed origin guard, server-side
   privacy headers, traceback redaction and the seeded secret forms.
 - Captured output lives in `docs/checks/`: `verify-offline.log`,
-  `offline-checks.log`, `offline-e2e.log`, `pytest.log`, `pytest-offline.log`,
-  `vitest.log`, `log-redaction.log`, `alembic.log`, `alembic-down.log`,
-  `selftest.log`, `pg-schema.log` and `purge-real.log`.
+  `verify-offline-pg.log`, `verify-offline-nokey.log`, `offline-checks.log`,
+  `offline-e2e.log`, `pytest-pg16.log`,
+  `pytest-offline.log`, `vitest.log`, `log-redaction.log`, `alembic.log`,
+  `alembic-down.log`, `selftest.log`, `pg-schema.log` and `purge-real.log`.
 - `tests/test_request_guard.py` covers site registration and Origin/Referer
   allowlisting, including the default-deny empty allowlist;
   `tests/test_log_redaction.py` covers filter installation and the collector
   path end to end; `tests/test_secret_redaction.py` pins the context-anchored
   secret forms and the bare-hex reverse case; `tests/test_events.py` covers
-  referrer/utm sanitisation offline and `tests/test_visitor.py` covers envelope
-  encryption, the derived default key, key-id failure and both rotation paths.
+  referrer/utm sanitisation offline; `tests/test_salt_cipher.py` covers the
+  required key at startup, current-key encryption, previous-key re-wrapping,
+  double-mismatch regeneration plus the 503/zero-write route, and ciphertext in
+  override mode; `tests/test_sql_dialects.py` pins the PostgreSQL/SQLite
+  statement equivalence.
 
 ## Known boundaries
 
 - Redis is required for event intake; if it is unavailable the collector returns
   `503` without storing rows.  The daily salt itself is runtime data in Redis,
-  encrypted at rest with a key derived from `DATABASE_URL`; no new secret is
-  required, and `SALT_AT_REST_KEY` is an optional override rather than a startup
-  dependency.  Rotation loses at most the current day's visitor continuity by
+  encrypted at rest with the required `SALT_AT_REST_KEY`, which is intentionally
+  separate from `DATABASE_URL` and has no derived fallback.  The deployment must
+  supply and rotate that one secret; startup fails fast when it is absent or
+  malformed.  Rotation loses at most the current day's visitor continuity by
   design (see `docs/salt-at-rest.md`).  Rate limiting is left to the deployment edge.
 - The aggregate and purge commands are CLI entry points; the deployment scheduler
   (cron, systemd timer or a job runner) is outside this repository.

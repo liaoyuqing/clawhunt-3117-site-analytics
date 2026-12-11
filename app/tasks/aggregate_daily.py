@@ -19,15 +19,15 @@ from sqlalchemy.orm import Session
 from app.models import SiteAnalyticsDaily, SiteAnalyticsEvent
 
 
-def daily_metrics(session: Session, day: date) -> list:
-    """Return one row per site with PV, UV and both funnels for a UTC day."""
+def daily_metrics_statement(day: date):
+    """The exact aggregate statement; tests compile it for both dialects."""
     start = datetime.combine(day, time.min, tzinfo=timezone.utc)
     end = start + timedelta(days=1)
     event = SiteAnalyticsEvent
     page_view = event.event_name == "page_view"
     visit = event.event_name == "visit_step"
     join = event.event_name == "join_step"
-    return session.execute(
+    return (
         select(
             event.site_id,
             event.org_id,
@@ -43,7 +43,12 @@ def daily_metrics(session: Session, day: date) -> list:
         )
         .where(event.occurred_at >= start, event.occurred_at < end, event.deleted_at.is_(None))
         .group_by(event.site_id, event.org_id)
-    ).all()
+    )
+
+
+def daily_metrics(session: Session, day: date) -> list:
+    """Return one row per site with PV, UV and both funnels for a UTC day."""
+    return session.execute(daily_metrics_statement(day)).all()
 
 
 def _upsert(session: Session, values: dict):

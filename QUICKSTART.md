@@ -5,6 +5,8 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
+# generate the required salt wrapping key and append it to .env:
+python scripts/gen_salt_key.py --dotenv >> .env
 # edit DATABASE_URL and REDIS_URL in .env for this deployment
 # the application reads the process environment, not the file by itself:
 # POSIX: set -a; . ./.env; set +a    Windows: set the variables in the service
@@ -12,30 +14,36 @@ alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-No new secret is required.  The daily visitor salts are encrypted with a key
-derived by HKDF-SHA256 from the already required `DATABASE_URL`
-(salt `site-analytics/salt-at-rest`, info `v1`).  `SALT_AT_REST_KEY` is only an
-optional 32-byte override for deployments that want the Redis key material
-separate from the database credential; generate one with
+`SALT_AT_REST_KEY` is required and is not the daily salt: it is the 32-byte
+AES-256-GCM key that wraps each day salt before Redis stores it. It is
+deliberately separate from `DATABASE_URL`, so a database credential leak does
+not expose the Redis envelope. Missing or malformed keys abort startup with an
+actionable message; generate the value once with
 `python scripts/gen_salt_key.py --dotenv` and keep it outside the repository.
 
-Rotation contract: in the default mode, rotate the database credential; an old
-envelope that cannot be opened is discarded, a fresh day salt is generated,
-and that request fails closed (503) without writing rows or plaintext.  In the
-override mode, set the new `SALT_AT_REST_KEY` and the old one as
-`SALT_AT_REST_KEY_PREVIOUS`; reads decrypt with either key and immediately
-re-wrap with the new key.  Removing both overrides falls back to the derived
-key, so an old override envelope cannot be opened and fails closed.  A daily
-salt is never stored or logged in plaintext.
+Rotation contract: set the new `SALT_AT_REST_KEY` and the old one as
+`SALT_AT_REST_KEY_PREVIOUS`. Reads try the current key first, then the previous
+one; a salt opened with the previous key is immediately re-wrapped with the
+current key and written back. After one read pass, remove
+`SALT_AT_REST_KEY_PREVIOUS`. If both configured keys fail, the old day salt is
+unusable: the store generates a fresh random salt, writes only its ciphertext,
+and that request fails closed (503) before any database write. It never falls
+back to plaintext or reuses the old salt. A daily salt is never stored or
+logged in plaintext.
 
-Review without PostgreSQL or Redis:
+Review without PostgreSQL or Redis (the key is still required because the
+application validates it at startup):
 
 ```bash
-python scripts/verify_offline.py
-# OFFLINE VERIFY OK (checks=39, e2e=43)
+SALT_AT_REST_KEY=<generated key> python scripts/verify_offline.py
+# OFFLINE VERIFY MODE=sqlite
+# OFFLINE CHECKS OK (39 checks)
+# OFFLINE E2E OK (43 checks)
+# OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)
 cd site-web && npm test
 ```
 
-The PostgreSQL 16 suite is additional and optional: set `TEST_DATABASE_URL` to
-a dedicated database whose name contains `3117`, then run `pytest`; without it
-`pytest` exits 0 and skips only the PG tests.
+Set `TEST_DATABASE_URL` to a dedicated PostgreSQL 16 database whose name
+contains `3117` to run the same command in `MODE=postgres`; it also executes
+the full `pytest -q` suite and prints the real passed count. Without it,
+`pytest -q` exits 0 and skips only the PG tests.

@@ -24,7 +24,7 @@
 [ok] site registry and origin allowlist are configuration, not constants
 [ok] startup installs log redaction for client addresses
 [ok] no third-party analytics SDK is referenced
-[ok] Redis/AES-GCM dependencies and the optional override are declared
+[ok] Redis/AES-GCM dependencies and the required environment keys are declared
 [ok] offline_e2e imports the purge task and visitor store
 [ok] real PG purge test drops an expired partition and reruns idempotently
 [ok] migration DDL never declares an IP or user-agent column
@@ -33,7 +33,7 @@
 [ok] visitor id is 32 lowercase hex and stable within one daily salt
 [ok] visitor id changes when the daily salt rotates, with the same IP and UA
 [ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
-[ok] default salt key derives from DATABASE_URL without a required new secret
+[ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] offline entrypoint and PG skip path are present

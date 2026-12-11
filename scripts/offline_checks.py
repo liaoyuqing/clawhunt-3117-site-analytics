@@ -40,7 +40,7 @@ def main() -> int:
     from sqlalchemy import create_engine
     from sqlalchemy import inspect as sqla_inspect
 
-    from app.config import Settings, resolve_salt_keys
+    from app.config import Settings, resolve_salt_keys, salt_key_id
     from app.models import Base
     from app.services.visitor import SaltCipher, visitor_id
     from app.tasks.purge_old_events import plan_partitions
@@ -221,12 +221,13 @@ def main() -> int:
     check("no third-party analytics SDK is referenced", hits == [], ", ".join(hits))
     requirements = read("requirements.txt")
     check(
-        "Redis/AES-GCM dependencies and the optional override are declared",
+        "Redis/AES-GCM dependencies and the required environment keys are declared",
         "redis==" in requirements.lower()
         and "cryptography==" in requirements.lower()
         and "redis_url" in config
         and "salt_at_rest_key" in config
         and "salt_at_rest_key_previous" in config
+        and "SALT_AT_REST_KEY is required" in config
         and "VISITOR_SALT_SECRET" not in config,
     )
     check(
@@ -293,22 +294,25 @@ def main() -> int:
         and "SaltCipher.from_settings" in visitor
         and "envelope_key_id" in visitor,
     )
-    default_settings = Settings(
+    test_key = bytes.fromhex("11" * 32)
+    keyed_settings = Settings(
         database_url="postgresql+psycopg://postgres@localhost:5432/site_analytics",
-        salt_at_rest_key="",
+        salt_at_rest_key=test_key.hex(),
         salt_at_rest_key_previous="",
     )
-    primary_id, key_ring = resolve_salt_keys(default_settings)
-    default_cipher = SaltCipher.from_settings(default_settings)
+    primary_id, key_ring = resolve_salt_keys(keyed_settings)
+    keyed_cipher = SaltCipher.from_settings(keyed_settings)
     check(
-        "default salt key derives from DATABASE_URL without a required new secret",
-        primary_id.startswith("db:")
+        "SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup",
+        primary_id == salt_key_id(test_key)
         and len(key_ring) == 1
-        and default_cipher.decrypt(default_cipher.encrypt("offline")) == "offline"
-        and "HKDF" in config
-        and "require_salt_at_rest_key" not in config
-        and "require_salt_at_rest_key" not in entry
-        and "require_salt_at_rest_key" not in visitor,
+        and keyed_cipher.decrypt(keyed_cipher.encrypt("offline")) == "offline"
+        and "HKDF" not in config
+        and "derive_salt_key" not in config
+        and "require_salt_at_rest_key" in config
+        and "require_salt_at_rest_key" in entry
+        and "HKDF" not in visitor
+        and "derive_salt_key" not in visitor,
     )
     check(
         "referrer is reduced to a hostname and utm values are allowlisted",

@@ -15,16 +15,15 @@ re-derive visitor ids.  The header is ``v1:<key-id>:<base64(nonce||ct)>``; the
 key id selects the wrapping key, so old and new keys can coexist during a
 rotation.
 
-The default wrapping key is derived with HKDF-SHA256 from the already required
-DATABASE_URL, so there is no new mandatory secret.  SALT_AT_REST_KEY is only
-an optional override for deployments that keep the Redis key material separate
-from the database credential.  If the key that wrote an envelope is not in the
-ring, the store discards the unusable envelope, generates a fresh daily salt,
-stores only its ciphertext and fails that request closed (503); it never falls
-back to plaintext or keeps using the old salt.  If the old key is configured as
-SALT_AT_REST_KEY_PREVIOUS, the salt is decrypted and immediately re-wrapped
-with the primary key instead.  If Redis is unavailable the caller gets
-SaltStoreError and the collector fails closed.
+The wrapping key is the required ``SALT_AT_REST_KEY`` environment secret, not
+the daily salt and not derived from DATABASE_URL, so a database credential leak
+does not expose the Redis envelope.  If the key that wrote an envelope is not in
+the ring, the store discards the unusable envelope, generates a fresh daily
+salt, stores only its ciphertext and fails that request closed (503); it never
+falls back to plaintext or keeps using the old salt.  If the old key is
+configured as SALT_AT_REST_KEY_PREVIOUS, the salt is decrypted and immediately
+re-wrapped with the primary key instead.  If Redis is unavailable the caller
+gets SaltStoreError and the collector fails closed.
 """
 from __future__ import annotations
 
@@ -104,19 +103,18 @@ class SaltCipher:
         cls,
         key: bytes,
         *,
-        source: str = "test",
         previous: Iterable[bytes] = (),
     ) -> "SaltCipher":
         """Build a ring from one primary key plus optional previous keys."""
-        primary_id = salt_key_id(source, key)
+        primary_id = salt_key_id(key)
         keys = {primary_id: key}
         for old_key in previous:
-            keys.setdefault(salt_key_id("env", old_key), old_key)
+            keys.setdefault(salt_key_id(old_key), old_key)
         return cls(keys, primary_id)
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None) -> "SaltCipher":
-        """Build the production ring; no override means derive from DATABASE_URL."""
+        """Build the production ring from the required environment keys."""
         primary_id, keys = resolve_salt_keys(settings)
         return cls(keys, primary_id)
 
@@ -248,7 +246,7 @@ class InMemorySaltStore:
 
 
 def get_salt_store() -> SaltStore:
-    """Build the production Redis store without requiring a new secret."""
+    """Build the production Redis store from the configured environment."""
     try:
         from redis import Redis
 
@@ -260,8 +258,8 @@ def get_salt_store() -> SaltStore:
         )
         cipher = SaltCipher.from_settings()
     except ConfigError as exc:
-        # A malformed optional override fails closed at request time instead
-        # of introducing a startup requirement.
+        # create_app() already validates the key at startup; a process that
+        # bypasses the factory still fails closed at request time.
         raise SaltStoreError("salt wrapping key configuration is invalid") from exc
     except Exception as exc:
         raise SaltStoreError("Redis salt store configuration is invalid") from exc

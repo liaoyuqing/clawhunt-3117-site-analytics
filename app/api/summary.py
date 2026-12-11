@@ -87,6 +87,33 @@ def _filters(date_from: date, date_to: date, site_ids: frozenset[UUID] | None) -
     return filters
 
 
+def trend_statement(filters: list):
+    """The exact daily trend statement; tests compile it for both dialects."""
+    return (
+        select(
+            SiteAnalyticsDaily.day,
+            func.coalesce(func.sum(SiteAnalyticsDaily.pv), 0).label("pv"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.uv), 0).label("uv"),
+        )
+        .where(*filters)
+        .group_by(SiteAnalyticsDaily.day)
+        .order_by(SiteAnalyticsDaily.day)
+    )
+
+
+def funnel_totals_statement(filters: list):
+    """The exact funnel totals statement; tests compile it for both dialects."""
+    return select(
+        func.coalesce(func.sum(SiteAnalyticsDaily.visit_step_1), 0).label("visit_step_1"),
+        func.coalesce(func.sum(SiteAnalyticsDaily.visit_step_2), 0).label("visit_step_2"),
+        func.coalesce(func.sum(SiteAnalyticsDaily.visit_submit), 0).label("visit_submit"),
+        func.coalesce(func.sum(SiteAnalyticsDaily.join_step_1), 0).label("join_step_1"),
+        func.coalesce(func.sum(SiteAnalyticsDaily.join_step_2), 0).label("join_step_2"),
+        func.coalesce(func.sum(SiteAnalyticsDaily.join_step_3), 0).label("join_step_3"),
+        func.coalesce(func.sum(SiteAnalyticsDaily.join_submit), 0).label("join_submit"),
+    ).where(*filters)
+
+
 def _funnel(totals, order: tuple[str, ...], columns: dict[str, str]) -> list[dict]:
     return [
         {"step": step, "count": int(getattr(totals, columns[step]))}
@@ -102,16 +129,7 @@ def build_summary(
 ) -> dict:
     """Trend and funnels from site_analytics_daily, never from raw events."""
     filters = _filters(date_from, date_to, site_ids)
-    trend_rows = session.execute(
-        select(
-            SiteAnalyticsDaily.day,
-            func.coalesce(func.sum(SiteAnalyticsDaily.pv), 0).label("pv"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.uv), 0).label("uv"),
-        )
-        .where(*filters)
-        .group_by(SiteAnalyticsDaily.day)
-        .order_by(SiteAnalyticsDaily.day)
-    ).all()
+    trend_rows = session.execute(trend_statement(filters)).all()
     trend_map = {
         _as_date(row.day): {"pv": int(row.pv), "uv": int(row.uv)}
         for row in trend_rows
@@ -123,17 +141,7 @@ def build_summary(
         trend.append({"day": cursor.isoformat(), "pv": values["pv"], "uv": values["uv"]})
         cursor += timedelta(days=1)
 
-    totals = session.execute(
-        select(
-            func.coalesce(func.sum(SiteAnalyticsDaily.visit_step_1), 0).label("visit_step_1"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.visit_step_2), 0).label("visit_step_2"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.visit_submit), 0).label("visit_submit"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.join_step_1), 0).label("join_step_1"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.join_step_2), 0).label("join_step_2"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.join_step_3), 0).label("join_step_3"),
-            func.coalesce(func.sum(SiteAnalyticsDaily.join_submit), 0).label("join_submit"),
-        ).where(*filters)
-    ).one()
+    totals = session.execute(funnel_totals_statement(filters)).one()
     funnels = {
         "visit": _funnel(totals, VISIT_ORDER, VISIT_COLUMNS),
         "join": _funnel(totals, JOIN_ORDER, JOIN_COLUMNS),
