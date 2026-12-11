@@ -46,6 +46,7 @@ def main() -> int:
     config = read("app/config.py")
     guard = read("app/services/request_guard.py")
     redaction = read("app/logging_redaction.py")
+    privacy = read("app/services/privacy.py")
     entry = read("app/main.py")
 
     check(
@@ -80,8 +81,12 @@ def main() -> int:
         "FORM_FIELDS" in events and "props = {}" in events and "field_name" in events,
     )
     check(
-        "collect route rejects Sec-GPC and DNT server-side",
-        '"/collect"' in collect and 'sec-gpc' in collect and '"dnt"' in collect,
+        "collect route enforces DNT and Sec-GPC server-side",
+        '"/collect"' in collect
+        and "privacy_opt_out(request.headers)" in collect
+        and "privacy_opt_out" in privacy
+        and '"dnt"' in privacy
+        and '"sec-gpc"' in privacy,
     )
     check(
         "summary route requires analytics:read and a site scope",
@@ -90,6 +95,17 @@ def main() -> int:
     check(
         "daily salt key rotates through Redis with SET NX EX",
         "analytics:salt:" in visitor and "nx=True" in visitor and "ex=" in visitor,
+    )
+    check(
+        "visitor id is HMAC-SHA256 keyed by the daily salt",
+        "hmac.new" in visitor
+        and "hashlib.sha256" in visitor
+        and "salt_value.encode" in visitor
+        and "ip_value}|{ua_value" in visitor,
+    )
+    check(
+        "log redaction also covers exception tracebacks",
+        "record.exc_text" in redaction and "traceback.format_exception" in redaction,
     )
     check(
         "purge drops whole partitions before deleting rows",

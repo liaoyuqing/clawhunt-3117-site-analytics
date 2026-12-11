@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_session
 from app.services.events import normalize_event
+from app.services.privacy import privacy_opt_out
 from app.services.partitions import ensure_partition
 from app.services.request_guard import (
     UnregisteredSite,
@@ -22,10 +23,6 @@ from app.services.visitor import SaltStore, get_salt_store, visitor_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site", tags=["collect"])
-
-
-def _privacy_signal(headers) -> bool:
-    return headers.get("sec-gpc") == "1" or headers.get("dnt") == "1"
 
 
 def _server_now(salt_store: SaltStore, session: Session) -> datetime:
@@ -46,8 +43,10 @@ def collect_events(
     x_site_id: str | None = Header(default=None, alias="X-Site-Id"),
 ) -> Response:
     """Store whitelisted browser events; 204 for drops, 400/403 for guards."""
-    if _privacy_signal(request.headers):
-        return Response(status_code=204)
+    if privacy_opt_out(request.headers):
+        # The browser signal is advisory only: the collector enforces it
+        # server-side before reading the body, and never logs the header.
+        return Response(status_code=204, headers={"X-Analytics-Skipped": "privacy"})
     content_length = request.headers.get("content-length")
     if content_length and content_length.isdigit():
         if int(content_length) > get_settings().collect_max_body_bytes:

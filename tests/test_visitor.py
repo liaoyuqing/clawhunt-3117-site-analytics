@@ -1,6 +1,8 @@
 """Anonymous visitor hash, daily salt rotation and the UTC day boundary."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 from datetime import date, datetime, timedelta, timezone
 
 import app.services.visitor as visitor_module
@@ -21,6 +23,13 @@ def test_visitor_id_is_stable_and_salt_dependent():
     assert all(char in "0123456789abcdef" for char in first)
 
 
+def test_visitor_id_is_hmac_sha256_keyed_by_the_daily_salt():
+    expected = hmac.new(
+        b"salt-a", b"192.0.2.10|ExampleBrowser/1.0", hashlib.sha256
+    ).hexdigest()[:32]
+    value = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert value == expected
+    assert "192.0.2.10" not in value and "ExampleBrowser" not in value
 def test_salt_ttl_ends_at_next_utc_midnight():
     day = date(2026, 12, 1)
     late = datetime(2026, 12, 1, 23, 59, 0, tzinfo=timezone.utc)

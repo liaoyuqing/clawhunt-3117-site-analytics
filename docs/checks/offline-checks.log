@@ -4,9 +4,11 @@
 [ok] ORM columns contain no raw IP or user-agent field
 [ok] event whitelist and step whitelists are declared
 [ok] form_error keeps only an allowlisted field name
-[ok] collect route rejects Sec-GPC and DNT server-side
+[ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
 [ok] daily salt key rotates through Redis with SET NX EX
+[ok] visitor id is HMAC-SHA256 keyed by the daily salt
+[ok] log redaction also covers exception tracebacks
 [ok] purge drops whole partitions before deleting rows
 [ok] CLI exposes aggregate and purge commands
 [ok] daily UV counts distinct page_view visitors only
@@ -21,4 +23,4 @@
 [ok] site registry and origin allowlist are configuration, not constants
 [ok] startup installs log redaction for client addresses
 [ok] no third-party analytics SDK is referenced
-OFFLINE CHECKS OK (23 checks)
+OFFLINE CHECKS OK (25 checks)

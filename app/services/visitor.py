@@ -6,6 +6,7 @@ written to the database, logs or responses.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
@@ -15,8 +16,14 @@ from app.config import get_settings
 
 
 def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
-    material = f"{ip_value}|{ua_value}|{salt_value}".encode("utf-8")
-    return hashlib.sha256(material).hexdigest()[:32]
+    """HMAC-SHA256(ip|ua, key=daily salt), truncated to 32 hex characters.
+
+    The salt is the HMAC key, not a concatenated suffix, so length extension
+    and prefix-collision tricks do not apply.  The raw IP and user agent live
+    only in this call frame; neither is stored or logged.
+    """
+    material = f"{ip_value}|{ua_value}".encode("utf-8")
+    return hmac.new(salt_value.encode("utf-8"), material, hashlib.sha256).hexdigest()[:32]
 
 
 def mask(value: str) -> str:

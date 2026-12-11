@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 
 from sqlalchemy import text
 
@@ -42,6 +43,16 @@ def test_app_installs_filter_on_application_and_uvicorn_loggers():
         assert any(isinstance(item, RedactClientAddresses) for item in filters), name
 
 
+def test_filter_redacts_traceback_text():
+    record = logging.LogRecord("test", logging.INFO, __file__, 1, "boom", (), None)
+    try:
+        raise RuntimeError(f"client={CLIENT_IP} x-forwarded-for: {FORWARDED_IP}")
+    except RuntimeError:
+        record.exc_info = sys.exc_info()
+    assert RedactClientAddresses().filter(record) is True
+    assert CLIENT_IP not in record.exc_text
+    assert FORWARDED_IP not in record.exc_text
+    assert REPLACEMENT in record.exc_text
 def test_collect_does_not_store_or_log_the_forwarded_for(client, engine, caplog):
     with caplog.at_level(logging.INFO, logger="app.api.collect"):
         logging.getLogger("app.api.collect").info(

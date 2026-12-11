@@ -17,6 +17,8 @@ Run from the repository root: python scripts/offline_e2e.py
 from __future__ import annotations
 
 import io
+import hashlib
+import hmac
 import logging
 import re
 import sys
@@ -35,6 +37,7 @@ from app.api.summary import build_summary  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.logging_redaction import RedactClientAddresses  # noqa: E402
 from app.models import Base, SiteAnalyticsDaily, SiteAnalyticsEvent  # noqa: E402
+from app.services.privacy import privacy_opt_out  # noqa: E402
 from app.services.events import clean_path, normalize_event  # noqa: E402
 from app.services.request_guard import (  # noqa: E402
     UnregisteredSite,
@@ -178,6 +181,11 @@ def main() -> int:
               and first != visitor_id("192.0.2.1", "Browser/A", SALT + "x")
               and len(first) == 32
               and all(char in "0123456789abcdef" for char in first))
+        expected = hmac.new(
+            SALT.encode("utf-8"), b"192.0.2.1|Browser/A", hashlib.sha256
+        ).hexdigest()[:32]
+        check("visitor id is HMAC-SHA256 keyed by the daily salt",
+              first == expected and "192.0.2.1" not in first, first)
         check("visitor id changes when only the salt rotates",
               visitor_id("192.0.2.1", "Browser/A", "salt-1")
               != visitor_id("192.0.2.1", "Browser/A", "salt-2")
@@ -195,6 +203,13 @@ def main() -> int:
         check("one salt per UTC day, rotation only across the UTC boundary",
               salts.get_or_create(DAY) == day_salt
               and salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
+
+        check("server-side privacy signals are parsed independently",
+              privacy_opt_out({"DNT": " TRUE "})
+              and privacy_opt_out({"Sec-GPC": "1"})
+              and privacy_opt_out({"dnt": "1", "sec-gpc": "0"})
+              and not privacy_opt_out({"DNT": "0", "Sec-GPC": "false"})
+              and not privacy_opt_out({}))
 
         guard = Settings(
             registered_site_ids=f"{SITE_UV},{SITE_FUNNEL}",
@@ -246,6 +261,21 @@ def main() -> int:
         check("log records redact client addresses and X-Forwarded-For",
               all(ip not in stream.getvalue() for ip in ("203.0.113.10", "198.51.100.7", "10.0.0.9"))
               and "[client-address]" in stream.getvalue(), stream.getvalue())
+        trace_stream = io.StringIO()
+        trace_log = logging.getLogger("offline-e2e.traceback")
+        trace_log.handlers = [logging.StreamHandler(trace_stream)]
+        trace_log.setLevel(logging.INFO)
+        trace_log.propagate = False
+        trace_log.addFilter(RedactClientAddresses())
+        try:
+            raise RuntimeError("client=203.0.113.10 x-forwarded-for: 198.51.100.7")
+        except RuntimeError:
+            trace_log.exception("collect failed")
+        check("traceback text is redacted too",
+              all(ip not in trace_stream.getvalue()
+                  for ip in ("203.0.113.10", "198.51.100.7"))
+              and "[client-address]" in trace_stream.getvalue(),
+              trace_stream.getvalue())
 
         seed(session)
         check("aggregate_day writes one row per site", aggregate_day(session, DAY) == 2)

@@ -17,7 +17,8 @@ TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/api/collect.py` | `POST /api/site/collect` event intake |
 | `app/api/summary.py` | admin summary endpoint and local IAM stub |
 | `app/services/events.py` | whitelist, sanitisation, truncation |
-| `app/services/visitor.py` | anonymous visitor hash and salt stores |
+| `app/services/visitor.py` | HMAC visitor hash and salt stores |
+| `app/services/privacy.py` | server-side DNT/GPC parser |
 | `app/services/request_guard.py` | site registry and origin allowlist for the collector |
 | `app/logging_redaction.py` | access-log IP and X-Forwarded-For redaction |
 | `app/services/partitions.py` | monthly partition helper |
@@ -111,7 +112,7 @@ hard-coded.
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
 | `props` | `props` | sanitised JSONB; `form_error` is always `{}`, `cta_click` keeps `cta` |
-| `visitor_id` | server | 32 hex chars: `sha256(ip + "|" + ua + "|" + daily_salt)[:32]` |
+| `visitor_id` | server | 32 hex chars: `HMAC-SHA256(key=daily_salt, msg=ip + "|" + ua)[:32]` |
 | `occurred_at` | server | UTC timestamp, partition key |
 
 Not stored: raw IP address, full user-agent string, cookies, form field values,
@@ -136,8 +137,10 @@ in `app/services/events.py`.
 - The front end checks `navigator.doNotTrack`, `window.doNotTrack` and
   `navigator.globalPrivacyControl` before building a payload.  When a signal is
   present, `track()` returns `false` and neither `sendBeacon` nor `fetch` is called.
-- The server independently drops the whole request when `DNT: 1` or `Sec-GPC: 1`
-  is present, so a modified client cannot bypass the switch.
+- The server independently drops the whole request when `DNT` or `Sec-GPC` is
+  `1` or `true` (case and surrounding spaces ignored), so a modified client or a
+  bypassed extension cannot force collection; `app/services/privacy.py` is the
+  independent parser and the response carries `X-Analytics-Skipped: privacy`.
 - No cookie is read or written anywhere in `site-web`; the beacon body carries no
   cookie and the fallback `fetch` uses `credentials: "omit"`.
 - Raw IP and user agent are used only inside `visitor_id()` and are never persisted;
@@ -145,8 +148,9 @@ in `app/services/events.py`.
   merge or split visitors.
 - The collector never logs the address, and `install_log_redaction()` (called in
   `create_app()`) rewrites IPv4/IPv6 literals and `X-Forwarded-For` values in
-  application and uvicorn records before formatting, so an access log cannot leak
-  the raw address.  `tests/test_log_redaction.py` asserts this.
+  messages, `%` arguments and exception tracebacks before formatting, so neither
+  an access log nor a stack trace can leak the raw address.  Tests:
+  `tests/test_log_redaction.py` covers the message and traceback paths.
 - `X-Site-Id` is checked against `REGISTERED_SITE_IDS` (plus the default site);
   an unregistered or malformed id gets `400` before any row is built.  The origin
   check fails closed: a present `Origin`/`Referer` must be in `ALLOWED_ORIGINS`
@@ -156,7 +160,10 @@ in `app/services/events.py`.
 
 ## Visitor id and daily salt
 
-`visitor_id = sha256(ip + "|" + user_agent + "|" + salt)[:32]`.
+`visitor_id = HMAC-SHA256(key=salt, message=ip + "|" + user_agent)[:32]`.
+The salt is an HMAC key, not a concatenated suffix, so a leaked hash cannot be
+attacked with length extension; the raw IP and user agent live only inside the
+function call frame and are never persisted or logged.
 
 The salt is a 32-hex random value stored in Redis:
 
@@ -217,7 +224,8 @@ Body: one object or an array of up to 20 objects.
 {"event":"visit_step","props":{"step":"2"},"path":"/visit","referrer":"https://example.com/news","utm":{"source":"news"},"device":"mobile"}
 ```
 
-Returns `204` for accepted, discarded, oversized or privacy-signalled requests,
+Returns `204` for accepted, discarded, oversized or privacy-signalled requests;
+a privacy drop also carries `X-Analytics-Skipped: privacy`,
 `400` for an unregistered/malformed `X-Site-Id`, and `403` for an origin outside
 `ALLOWED_ORIGINS`.  Optional `X-Site-Id` selects a registered site; otherwise
 `SITE_DEFAULT_ID` is used.  DNT/GPC are checked before these guards and always
@@ -256,7 +264,7 @@ rejected rather than treated as global access.
 
 ## Tests and evidence
 
-- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 49 tests
+- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 54 tests
   run Alembic on a clean schema, assert the exact `site_analytics_event` column set,
   the partition key, the whitelist drop path, the server-clock salt rotation, the
   aggregate upsert, the partition purge, the seeded summary funnel counts and the
@@ -267,12 +275,13 @@ rejected rather than treated as global access.
 - `python scripts/offline_checks.py` does not connect to PostgreSQL or the
   network; it checks the migration SQL, model columns, whitelist, routes, salt
   code, daily-only summary and the TypeScript privacy branches, then prints
-  `OFFLINE CHECKS OK (23 checks)`.
-- `python scripts/offline_e2e.py` (30 checks) builds the schema with `Base.metadata.create_all`
+  `OFFLINE CHECKS OK (25 checks)`.
+- `python scripts/offline_e2e.py` (33 checks) builds the schema with `Base.metadata.create_all`
   on in-memory SQLite, feeds events through the real collector and aggregate
   code, and asserts the whitelist drop, the `form_error` field-name-only rule,
   the PV/UV source, both funnels, the daily-row equality, the server-clock salt,
-  the 17-column set and the fail-closed origin guard.
+  the 17-column set, the fail-closed origin guard, HMAC visitor ids, server-side
+  privacy headers and traceback redaction.
 - Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log`,
   `docs/checks/offline-checks.log`, `docs/checks/offline-e2e.log`,
   `docs/checks/log-redaction.log`, `docs/checks/alembic.log`,

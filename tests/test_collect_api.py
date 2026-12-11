@@ -1,6 +1,7 @@
 """AC3: whitelist enforcement, sanitisation and the server-side privacy switch."""
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import text
 
 from support import ORIGIN
@@ -84,25 +85,19 @@ def test_form_error_with_unknown_field_is_dropped(client, engine):
     assert _count(engine) == before
 
 
-def test_sec_gpc_header_discards_without_storing(client, engine):
+@pytest.mark.parametrize(
+    ("header", "value"),
+    (("Sec-GPC", "1"), ("sec-gpc", " TRUE "), ("DNT", "true"), ("dnt", " 1 ")),
+)
+def test_server_side_privacy_signal_discards_without_storing(client, engine, header, value):
     before = _count(engine)
     response = client.post(
         "/api/site/collect",
-        headers={**ORIGIN, "Sec-GPC": "1"},
+        headers={**ORIGIN, header: value},
         json={"event": "page_view"},
     )
     assert response.status_code == 204
-    assert _count(engine) == before
-
-
-def test_dnt_header_discards_without_storing(client, engine):
-    before = _count(engine)
-    response = client.post(
-        "/api/site/collect",
-        headers={**ORIGIN, "DNT": "1"},
-        json={"event": "page_view"},
-    )
-    assert response.status_code == 204
+    assert response.headers["X-Analytics-Skipped"] == "privacy"
     assert _count(engine) == before
 
 

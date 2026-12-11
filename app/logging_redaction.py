@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import traceback
 
 REPLACEMENT = "[client-address]"
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -26,7 +27,7 @@ def redact(text: str) -> str:
     return text
 
 class RedactClientAddresses(logging.Filter):
-    """Rewrite the record message (and % arguments) before formatting."""
+    """Rewrite the message, % arguments and exception traceback before output."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -35,6 +36,8 @@ class RedactClientAddresses(logging.Filter):
             text = str(record.msg)
         record.msg = redact(text)
         record.args = ()
+        if record.exc_info:
+            record.exc_text = redact("".join(traceback.format_exception(*record.exc_info)))
         return True
 
 _TARGETS = ("", "app", "uvicorn", "uvicorn.access", "uvicorn.error")
