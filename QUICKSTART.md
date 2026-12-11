@@ -23,7 +23,7 @@ Review without PostgreSQL or Redis:
 
 ```bash
 python scripts/verify_offline.py
-# OFFLINE VERIFY OK (checks=37, e2e=43)
+# OFFLINE VERIFY OK (checks=38, e2e=43)
 cd site-web && npm test
 ```
 
