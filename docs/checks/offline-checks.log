@@ -7,7 +7,7 @@
 [ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
 [ok] daily salt is per-day runtime data stored in Redis
-[ok] visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt
+[ok] visitor id hashes IP and UA separately, then SHA-256 with the daily salt
 [ok] log redaction also covers exception tracebacks
 [ok] log secret redaction is context-anchored, not bare hex
 [ok] purge drops whole partitions before deleting rows

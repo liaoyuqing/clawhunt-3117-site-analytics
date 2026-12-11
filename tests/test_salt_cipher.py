@@ -106,7 +106,7 @@ def test_current_key_encrypts_and_key_id_is_the_key_hash_prefix():
     assert cipher.decrypt(token) == "daily-salt"
 
 
-def test_envelope_key_is_not_the_hmac_key():
+def test_envelope_key_is_not_the_daily_salt():
     key = b"\x11" * 32
     cipher = SaltCipher.from_single_key(key)
     redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))

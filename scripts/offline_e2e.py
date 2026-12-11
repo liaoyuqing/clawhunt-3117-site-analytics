@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import io
 import hashlib
-import hmac
 import logging
 import re
 import sys
@@ -251,10 +250,10 @@ def main() -> int:
               and all(char in "0123456789abcdef" for char in first))
         ip_hash = hashlib.sha256(b"192.0.2.1").hexdigest()
         ua_hash = hashlib.sha256(b"Browser/A").hexdigest()
-        expected = hmac.new(
-            SALT.encode("utf-8"), (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
+        expected = hashlib.sha256(
+            (ip_hash + ua_hash + SALT).encode("utf-8")
         ).hexdigest()[:32]
-        check("visitor id is HMAC-SHA256 over separate IP and UA hashes",
+        check("visitor id is SHA-256 over separate IP and UA hashes plus the salt",
               first == expected and "192.0.2.1" not in first, first)
         check("visitor id changes per component and when the salt rotates",
               visitor_id("192.0.2.9", "Browser/A", SALT) != first

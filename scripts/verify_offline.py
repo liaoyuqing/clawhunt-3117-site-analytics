@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""One self-contained entry point for the offline acceptance checks.
+"""Optional convenience entry point for the acceptance checks.
 
-Runs scripts/offline_checks.py and scripts/offline_e2e.py with the same
-interpreter.  Both children use only in-memory SQLite and mocks, so a reviewer
-can verify AC2 (schema/privacy), AC4 (summary/funnel consistency) and the
-180-day retention rule without any external service.
+The standard reproduction path is ``python -m pytest -q`` (plus ``npm test``
+in ``site-web``).  This script only chains that standard pytest run with
+``scripts/offline_checks.py`` and ``scripts/offline_e2e.py``; it is not a
+separate acceptance framework.
 
     SALT_AT_REST_KEY=<32-byte key> python scripts/verify_offline.py
 
-The salt wrapping key is required, so the command fails early and actionably
-when it is absent.  When TEST_DATABASE_URL is set the command runs in
-``MODE=postgres`` and also executes the real pytest suite against that
-PostgreSQL 16 database; without it the command runs in ``MODE=sqlite``.
+In ``MODE=sqlite`` pytest runs without TEST_DATABASE_URL: only tests that need
+no PostgreSQL run, and the PostgreSQL-only cases are reported as skips.  In
+``MODE=postgres`` (TEST_DATABASE_URL set) the same pytest suite runs against
+that PostgreSQL 16 database.  The salt wrapping key is required, so the
+command fails early and actionably when it is absent.
 """
 from __future__ import annotations
 
@@ -81,20 +82,19 @@ def main() -> int:
             return fail(outputs, f"{name} printed no count")
         counts.append(int(matches[0]))
 
-    pytest_passed = ""
-    if mode == "postgres":
-        result = run([sys.executable, "-m", "pytest", "-q"], env)
-        outputs.append(result.stdout)
-        outputs.append(result.stderr)
-        if result.returncode != 0:
-            return fail(outputs, f"pytest exit {result.returncode} under PostgreSQL 16")
-        combined = result.stdout + result.stderr
-        if " failed" in combined or " error" in combined:
-            return fail(outputs, "pytest reported a failure under PostgreSQL 16")
-        matches = PASSED.findall(combined)
-        if not matches:
-            return fail(outputs, "pytest printed no passed count")
-        pytest_passed = f", pytest={matches[-1]} passed"
+    result = run([sys.executable, "-m", "pytest", "-q"], env)
+    outputs.append(result.stdout)
+    outputs.append(result.stderr)
+    if result.returncode != 0:
+        where = "under PostgreSQL 16" if mode == "postgres" else "in SQLite mode"
+        return fail(outputs, f"pytest exit {result.returncode} {where}")
+    combined = result.stdout + result.stderr
+    if " failed" in combined or " error" in combined:
+        return fail(outputs, "pytest reported a failure")
+    matches = PASSED.findall(combined)
+    if not matches:
+        return fail(outputs, "pytest printed no passed count")
+    pytest_passed = f", pytest={matches[-1]} passed"
 
     for output in outputs:
         sys.stdout.write(output)

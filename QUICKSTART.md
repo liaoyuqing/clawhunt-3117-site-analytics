@@ -3,7 +3,7 @@
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 cp .env.example .env
 # generate the required salt wrapping key and append it to .env:
 python scripts/gen_salt_key.py --dotenv >> .env
@@ -20,8 +20,8 @@ deliberately separate from `DATABASE_URL`, so a database credential leak does
 not expose the Redis envelope. Missing or malformed keys abort startup with an
 actionable message; generate the value once with
 `python scripts/gen_salt_key.py --dotenv` and keep it outside the repository.
-The HMAC key for visitor ids is the random daily salt itself, not this envelope
-key; a Redis flush regenerates only that day's salt and increments
+The daily salt used for visitor ids is the random value itself, not this
+envelope key; a Redis flush regenerates only that day's salt and increments
 `salt_regenerated_total`, with no cross-day linkage.
 
 Rotation contract: set the new `SALT_AT_REST_KEY` and the old one as
@@ -34,7 +34,15 @@ and that request fails closed (503) before any database write. It never falls
 back to plaintext or reuses the old salt. A daily salt is never stored or
 logged in plaintext.
 
-Review without PostgreSQL or Redis (the key is still required because the
+Standard tests (pytest is installed by `requirements.txt`):
+
+```bash
+python -m pytest -q          # 55 passed, 44 skipped without PostgreSQL
+cd site-web && npm test      # 10 passed
+```
+
+The 44 skips are PostgreSQL-only cases; each skip reason is visible.  The
+optional convenience wrapper (the key is still required because the
 application validates it at startup):
 
 ```bash
@@ -42,11 +50,9 @@ SALT_AT_REST_KEY=<generated key> python scripts/verify_offline.py
 # OFFLINE VERIFY MODE=sqlite
 # OFFLINE CHECKS OK (41 checks)
 # OFFLINE E2E OK (43 checks)
-# OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)
-cd site-web && npm test
+# OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=55 passed)
 ```
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL 16 database whose name
-contains `3117` to run the same command in `MODE=postgres`; it also executes
-the full `pytest -q` suite and prints the real passed count. Without it,
-`pytest -q` exits 0 and skips only the PG tests.
+contains `3117` to run the same command in `MODE=postgres`; the same pytest
+suite then reports `99 passed`.

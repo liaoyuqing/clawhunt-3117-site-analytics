@@ -9,13 +9,13 @@ an AES-256-GCM envelope:
 v1:<key-id>:base64(nonce || AES-256-GCM(plaintext salt, key))
 ```
 
-There are two distinct keys in this design:
+There are two distinct values in this design:
 
 - `SALT_AT_REST_KEY` is the AES-256-GCM **envelope key**.  It protects the salt
   while it sits in Redis and is used only by `SaltCipher`.
-- the **HMAC key** for `visitor_id` is the independently generated 32-byte
-  random daily salt.  It is not the AES key, is not derived from it, and is
-  never stored outside the envelope.  `test_envelope_key_is_not_the_hmac_key`
+- the daily salt used by `visitor_id` is the independently generated 32-byte
+  random value.  It is not the AES key, is not derived from it, and is never
+  stored outside the envelope.  `test_envelope_key_is_not_the_daily_salt`
   asserts the two byte strings differ.
 
 `key-id` is `sha256(key)[:8]` (8 lowercase hex characters).  The id is not

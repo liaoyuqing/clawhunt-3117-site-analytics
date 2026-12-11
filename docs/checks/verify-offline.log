@@ -8,7 +8,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
 [ok] daily salt is per-day runtime data stored in Redis
-[ok] visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt
+[ok] visitor id hashes IP and UA separately, then SHA-256 with the daily salt
 [ok] log redaction also covers exception tracebacks
 [ok] log secret redaction is context-anchored, not bare hex
 [ok] purge drops whole partitions before deleting rows
@@ -54,7 +54,7 @@ OFFLINE CHECKS OK (41 checks)
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable 32 hex hash of ip, ua and salt
-[ok] visitor id is HMAC-SHA256 over separate IP and UA hashes
+[ok] visitor id is SHA-256 over separate IP and UA hashes plus the salt
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates on the next UTC day
@@ -85,4 +85,7 @@ OFFLINE CHECKS OK (41 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)
+sssssssssssssss............sssss..sss.......ssssssss........ssss........ [ 72%]
+.sssssssss.................                                              [100%]
+55 passed, 44 skipped in 0.23s
+OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=55 passed)

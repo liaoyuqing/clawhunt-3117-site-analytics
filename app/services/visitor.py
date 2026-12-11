@@ -1,9 +1,9 @@
 """Anonymous visitor ids and a Redis-backed daily salt.
 
 The raw IP and user agent exist only inside visitor_id(); the IP hash and the
-UA hash are computed separately with SHA-256, concatenated, and then keyed by
-the daily salt with HMAC-SHA256.  Neither component hash nor the raw values are
-written to the database, logs or responses.
+UA hash are computed separately with SHA-256, concatenated with the daily salt,
+and hashed once more with SHA-256.  Neither component hash nor the raw values
+are written to the database, logs or responses.
 
 The salt is runtime data, not configuration: for each UTC day a new 32-byte
 random value is generated with secrets.token_hex(32) and stored in Redis at
@@ -28,16 +28,16 @@ re-wrapped with the primary key instead.  If Redis is unavailable the caller
 gets SaltStoreError and the collector fails closed.
 
 The AES-256-GCM wrapping key is used only for the static envelope around the
-Redis value.  The HMAC key for ``visitor_id`` is the independently generated
-32-byte daily salt itself; the two keys are never the same value and the salt is
-not derived from the wrapping key.  A Redis flush therefore loses the current
-day's salt (and only that day's visitor continuity), not the wrapping key.
+Redis value.  The daily salt used by ``visitor_id`` is the independently
+generated 32-byte random value itself; it is separate from the wrapping key
+and not derived from it.  A Redis flush therefore loses the
+current day's salt (and only that day's visitor continuity), not the wrapping
+key.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import logging
 import os
 import secrets
@@ -88,18 +88,19 @@ def _component_hashes(ip_value: str, ua_value: str) -> tuple[str, str]:
 
 
 def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
-    """Hash IP and UA separately, then HMAC-SHA256 with the daily salt.
+    """SHA-256(IP hash + UA hash + daily salt).
 
-    This is deliberately not a single HMAC over ``ip|ua``: the platform
-    requirement is an IP hash plus a UA hash, each computed on its own, and
-    only the concatenation of those two digests is authenticated with the
-    daily salt.  The salt is the HMAC key, not a suffix.  The raw IP and user
-    agent live only in this call frame; neither is stored or logged.  The
-    result is truncated to 32 hex characters to match ``visitor_id CHAR(32)``.
+    Each component is hashed separately with SHA-256, the two 64-character
+    hexadecimal digests are concatenated with the daily salt, and the combined
+    string is hashed again with SHA-256.  This is a plain one-way hash: the
+    platform requirement is an IP hash, a UA hash and the daily salt.
+    The raw IP and user agent live only in this call frame; neither is stored
+    or logged.  The result is truncated to 32 hex characters to match
+    ``visitor_id CHAR(32)``.
     """
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
-    material = (ip_hash + ua_hash).encode("utf-8")
-    return hmac.new(salt_value.encode("utf-8"), material, hashlib.sha256).hexdigest()[:32]
+    material = ip_hash + ua_hash + salt_value
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
 
 def mask(value: str) -> str:

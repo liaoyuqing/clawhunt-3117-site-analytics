@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import hmac
 import re
 import sys
 from datetime import datetime, timezone
@@ -119,12 +118,11 @@ def main() -> int:
         and "daily_salt" not in visitor,
     )
     check(
-        "visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt",
-        "hmac.new" in visitor
-        and "hashlib.sha256" in visitor
-        and "salt_value.encode" in visitor
+        "visitor id hashes IP and UA separately, then SHA-256 with the daily salt",
+        "hashlib.sha256" in visitor
+        and "salt_value" in visitor
         and "_component_hashes" in visitor
-        and "(ip_hash + ua_hash)" in visitor
+        and "ip_hash + ua_hash + salt_value" in visitor
         and "hashlib.sha256(ip_value" in visitor
         and "hashlib.sha256(ua_value" in visitor
         and "ip_value}|{ua_value" not in visitor,
@@ -303,8 +301,8 @@ def main() -> int:
     day_two = "b" * 32
     ip_hash = hashlib.sha256(b"198.51.100.7").hexdigest()
     ua_hash = hashlib.sha256(b"Browser/Offline").hexdigest()
-    expected = hmac.new(
-        day_one.encode("utf-8"), (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
+    expected = hashlib.sha256(
+        (ip_hash + ua_hash + day_one).encode("utf-8")
     ).hexdigest()[:32]
     first = visitor_id("198.51.100.7", "Browser/Offline", day_one)
     check(

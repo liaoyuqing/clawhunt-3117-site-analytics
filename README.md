@@ -17,7 +17,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/api/collect.py` | `POST /api/site/collect` event intake |
 | `app/api/summary.py` | admin summary endpoint and local IAM stub |
 | `app/services/events.py` | whitelist, sanitisation, truncation |
-| `app/services/visitor.py` | HMAC visitor hash and Redis-backed daily salt |
+| `app/services/visitor.py` | SHA-256 visitor hash and Redis-backed daily salt |
 | `app/services/privacy.py` | server-side DNT/GPC parser |
 | `app/services/request_guard.py` | site registry and origin allowlist for the collector |
 | `app/logging_redaction.py` | access-log IP and X-Forwarded-For redaction |
@@ -30,7 +30,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
 | `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
-| `scripts/verify_offline.py` | one command that runs both offline checks in a clean environment |
+| `scripts/verify_offline.py` | optional convenience command that chains pytest and both offline checks |
 | `scripts/offline_checks.py` | static checks without a database (41 checks) |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (43 checks) |
 | `scripts/gen_salt_key.py` | generates the required `SALT_AT_REST_KEY` (32 bytes, base64) |
@@ -48,7 +48,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 cp .env.example .env
 # generate the required wrapping key and append it to .env:
 python scripts/gen_salt_key.py --dotenv >> .env
@@ -71,10 +71,10 @@ startup with an actionable message.  The rotation contract is in
 both configured keys fail, the day salt is regenerated, only its ciphertext is
 written, and that request fails closed (503) with no rows and no plaintext.
 
-These are **two different keys**.  `SALT_AT_REST_KEY` only protects the static
-Redis envelope; the HMAC key inside `visitor_id` is the independently generated
-32-byte random daily salt.  The salt is never derived from the wrapping key and
-the two values are never equal (pinned by `test_envelope_key_is_not_the_hmac_key`).
+These are **two different values**.  `SALT_AT_REST_KEY` only protects the static
+Redis envelope; the daily salt inside `visitor_id` is the independently generated
+32-byte random value.  The salt is never derived from the wrapping key and the
+two values are never equal (pinned by `test_envelope_key_is_not_the_daily_salt`).
 
 ```bash
 cd site-web
@@ -97,16 +97,28 @@ to reset a database whose name does not contain `3117`.  The captured PG16 run
 is `docs/checks/pytest-pg16.log`; it starts with the real `SELECT version()`
 line.  The same commands are listed in `docs/sql-dialects.md`.
 
-## One-command verification
+## Standard tests and optional convenience command
 
-Three tiers, from no database at all to the full suite:
+The standard path is the project's own test runners, exactly as for any
+FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
+
+```bash
+python -m pytest -q          # 55 passed, 44 skipped without PostgreSQL
+cd site-web && npm test      # 10 passed
+```
+
+The 44 skips are PostgreSQL-only cases; each skip reason is visible in the
+output.  With a dedicated PostgreSQL 16 database the same command reports
+`99 passed` (`docs/checks/pytest-pg16.log`).
+
+The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | requires the real key, runs both offline tiers and prints `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)`; sufficient to review AC2, AC4's SQLite tier and the retention rule without PostgreSQL |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=55 passed)` |
 | `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: runs both offline tiers and the full pytest suite, then prints `OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=99 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=99 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
@@ -116,12 +128,12 @@ Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (41 checks)`,
 `verify_offline.py` first validates `SALT_AT_REST_KEY` and fails with the
 actionable startup message when it is absent or malformed; it strips
 `DATABASE_URL` and `REDIS_URL` from the child environment, proving the offline
-path needs neither service.  With `TEST_DATABASE_URL` present it prints
-`OFFLINE VERIFY MODE=postgres` and additionally runs the real `pytest -q` suite
-against PostgreSQL 16, reporting the actual passed count.  The self test honours
-an existing `TEST_DATABASE_URL` and skips the container; the PostgreSQL tests
-are an extra authoritative layer, not the only proof.  `tests/test_sql_dialects.py`
-pins that the three core statements are the same object for both dialects.
+path needs neither service.  In `MODE=sqlite` it never runs a PostgreSQL-only
+case; in `MODE=postgres` it uses `TEST_DATABASE_URL` for the same pytest suite.
+The self test honours an existing `TEST_DATABASE_URL` and skips the container;
+the PostgreSQL tests are an extra authoritative layer, not the only proof.
+`tests/test_sql_dialects.py` pins that the three core statements are the same
+SQL expression for both dialects.
 
 ## Configuration and keys
 
@@ -132,7 +144,7 @@ hard-coded.
 | --- | --- | --- |
 | `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the daily salt; read from the environment |
-| `SALT_AT_REST_KEY` | **required, no default** | 32-byte AES-256-GCM key (64 hex or base64) that wraps the daily salts before they reach Redis; **only** an envelope key, never the HMAC key; must be separate from `DATABASE_URL`; generate with `python scripts/gen_salt_key.py --dotenv`; missing/malformed aborts startup |
+| `SALT_AT_REST_KEY` | **required, no default** | 32-byte AES-256-GCM key (64 hex or base64) that wraps the daily salts before they reach Redis; **only** an envelope key, never the visitor salt; must be separate from `DATABASE_URL`; generate with `python scripts/gen_salt_key.py --dotenv`; missing/malformed aborts startup |
 | `SALT_AT_REST_KEY_PREVIOUS` | empty | optional old key, read-only during rotation; old envelopes are re-wrapped with the current key on read |
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
@@ -154,7 +166,7 @@ hard-coded.
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
 | `props` | `props` | sanitised JSONB; `form_error` is always `{}`, `cta_click` keeps `cta` |
-| `visitor_id` | server | 32 hex chars: `HMAC-SHA256(key=daily_salt, msg=SHA256(ip) + SHA256(ua))[:32]`; the two component hashes are computed separately |
+| `visitor_id` | server | 32 hex chars: `SHA256(SHA256(ip) + SHA256(ua) + daily_salt)[:32]`; the two component hashes are computed separately |
 | `occurred_at` | server | UTC timestamp, partition key |
 
 Not stored: raw IP address, full user-agent string, cookies, form field values,
@@ -188,8 +200,8 @@ is refused even from an allowed origin.  The browser check in
 - No cookie is read or written anywhere in `site-web`; the beacon body carries no
   cookie and the fallback `fetch` uses `credentials: "omit"`.
 - Raw IP and user agent are used only inside `visitor_id()`; each is hashed with
-  SHA-256 separately, the two digests are concatenated, and the daily salt keys
-  the final HMAC-SHA256.  Neither raw value is persisted, and the collector does
+  SHA-256 separately, the two digests are concatenated with the daily salt, and
+  that string is hashed again with SHA-256.  Neither raw value is persisted, and the collector does
   not read `X-Forwarded-For`, so a spoofed proxy header cannot merge or split
   visitors.
 - The collector never logs the address, and `install_log_redaction()` (called in
@@ -218,14 +230,14 @@ is refused even from an allowed origin.  The browser check in
 ```text
 ip_hash    = SHA256(ip)
 ua_hash    = SHA256(user_agent)
-visitor_id = HMAC-SHA256(key=daily_salt, message=ip_hash + ua_hash)[:32]
+visitor_id = SHA256(ip_hash + ua_hash + daily_salt)[:32]
 ```
 
-The IP hash and the UA hash are computed separately, so the construction matches
-the stated "IP hash + UA hash + daily salt" requirement; it is not a single HMAC
-over `ip|ua`.  The salt is an HMAC key, not a concatenated suffix, so a leaked
-hash cannot be attacked with length extension.  The raw IP and user agent live
-only inside the function call frame and are never persisted or logged.
+The IP hash and the UA hash are computed separately, matching the stated
+"IP hash + UA hash + daily salt" requirement literally.  This is a plain
+one-way SHA-256 construction, not a single hash over `ip|ua`.
+The raw IP and user agent live only inside the function call frame and are
+never persisted or logged.
 
 The daily salt is **runtime data, not configuration or a secret**.  It is
 generated once per UTC day as 32 random bytes, envelope-encrypted, and stored in
@@ -239,8 +251,8 @@ key_id          = sha256(key)[:8]
 TTL             = seconds until the next UTC midnight
 ```
 
-The AES key above is only the envelope key.  The HMAC key is the random daily
-salt itself; it is not the AES key and it is not derived from it.
+The AES key above is only the envelope key.  The daily salt is the random value
+itself; it is not the AES key and it is not derived from it.
 
 - the ciphertext and TTL are written with Redis `SET ... NX EX`, so the first
   collector creates the value and later collectors decrypt and reuse it; every UTC
@@ -380,21 +392,20 @@ rejected rather than treated as global access.
 
 ## Tests and evidence
 
-- `pytest` without `TEST_DATABASE_URL` exits 0: the offline tests run and the
-  PostgreSQL tests skip (55 passed, 44 skipped on the captured run).  With a
-  dedicated PostgreSQL 16 database the full suite runs Alembic on a clean
-  schema and reports **99 passed**; `docs/checks/pytest-pg16.log` starts with
-  the real `SELECT version()` line.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under navigator/window DNT, `navigator.msDoNotTrack` and GPC,
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
-- `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the review entry
-  point for AC2, AC4 and the retention rule.  It validates the required key,
-  strips only `DATABASE_URL`/`REDIS_URL` from the child environment and prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)`.  With
-  `TEST_DATABASE_URL` it prints `MODE=postgres`, runs the full pytest suite and
-  prints the real passed count.
+- `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
+  it exits 0 with `55 passed, 44 skipped`; the 44 skips are the PostgreSQL-only
+  cases and each skip reason is visible.  With a dedicated PostgreSQL 16
+  database it reports `99 passed` (`docs/checks/pytest-pg16.log`).
+- `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the optional
+  convenience entry point.  It chains that same pytest run with
+  `offline_checks.py` and `offline_e2e.py`; in SQLite mode it runs no
+  PostgreSQL-only case.  It prints
+  `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43, pytest=55 passed)`.  With
+  `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
 - `python scripts/offline_checks.py` (41 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
   model on SQLite, checks the visitor hash and envelope-encryption code, the
@@ -421,8 +432,8 @@ rejected rather than treated as global access.
   referrer/utm sanitisation offline; `tests/test_salt_cipher.py` covers the
   required key at startup, current-key encryption, previous-key re-wrapping,
   double-mismatch regeneration plus the 503/zero-write route, and ciphertext in
-  override mode, the AES/HMAC key separation and the Redis-flush regeneration
-  counter; `tests/test_purge_audit.py` pins audit-before-drop, dry-run and the
+  override mode, the AES/envelope and visitor-salt separation and the Redis-flush
+  regeneration counter; `tests/test_purge_audit.py` pins audit-before-drop, dry-run and the
   failed-drop row; `tests/test_collect_order.py` pins whitelist-before-origin;
   `tests/test_sql_dialects.py` pins the PostgreSQL/SQLite statement equivalence.
 
