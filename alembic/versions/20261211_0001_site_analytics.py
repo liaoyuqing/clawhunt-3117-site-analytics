@@ -44,7 +44,7 @@ AS $$
 DECLARE
     start_date date := date_trunc('month', target_day)::date;
     end_date date := (date_trunc('month', target_day) + interval '1 month')::date;
-    part_name text := 'site_analytics_event_' || to_char(start_date, 'YYYY_MM');
+    part_name text := 'site_analytics_event_' || to_char(start_date, 'YYYYMM');
 BEGIN
     IF to_regclass(part_name) IS NULL THEN
         EXECUTE format(
@@ -69,8 +69,8 @@ def upgrade() -> None:
         end_month = 1 if number == "12" else int(number) + 1
         end = f"{end_year:04d}-{end_month:02d}-01"
         op.execute(
-            "CREATE TABLE site_analytics_event_%s PARTITION OF site_analytics_event "
-            "FOR VALUES FROM ('%s') TO ('%s')" % (month, start, end)
+            "CREATE TABLE site_analytics_event_%s%s PARTITION OF site_analytics_event "
+            "FOR VALUES FROM ('%s') TO ('%s')" % (year, number, start, end)
         )
     op.execute(PARTITION_FUNCTION)
     op.execute(

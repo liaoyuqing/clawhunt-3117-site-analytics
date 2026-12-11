@@ -19,19 +19,15 @@ from app.services.request_guard import (
     request_origin,
     request_site_id,
 )
-from app.services.visitor import SaltStore, get_salt_store, visitor_id
+from app.services.visitor import daily_salt, visitor_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site", tags=["collect"])
 
 
-def _server_now(salt_store: SaltStore, session: Session) -> datetime:
-    """Server-side UTC clock; Redis TIME first, database now() as fallback."""
-    try:
-        return salt_store.server_now()
-    except Exception:
-        logger.warning("salt backend clock unavailable; using database now()")
-        return session.execute(text("SELECT now()")).scalar_one()
+def _server_now(session: Session) -> datetime:
+    """Authoritative UTC clock from PostgreSQL, not the process clock."""
+    return session.execute(text("SELECT now()")).scalar_one()
 
 
 @router.post("/collect", status_code=204)
@@ -39,7 +35,6 @@ def collect_events(
     request: Request,
     payload: dict | list[dict] = Body(...),
     session: Session = Depends(get_session),
-    salt_store: SaltStore = Depends(get_salt_store),
     x_site_id: str | None = Header(default=None, alias="X-Site-Id"),
 ) -> Response:
     """Store whitelisted browser events; 204 for drops, 400/403 for guards."""
@@ -63,8 +58,8 @@ def collect_events(
         return Response(status_code=403)
     items = payload if isinstance(payload, list) else [payload]
     limited = items[: settings.collect_max_batch]
-    now = _server_now(salt_store, session)
-    salt = salt_store.get_or_create(now.date())
+    now = _server_now(session)
+    salt = daily_salt(now.date())
     ip_value = request.client.host if request.client else ""
     ua_value = request.headers.get("user-agent", "")
     # X-Forwarded-For is deliberately ignored: the visitor hash uses only the

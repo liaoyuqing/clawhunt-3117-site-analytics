@@ -10,7 +10,7 @@ PARTITION_TABLE = "site_analytics_event"
 
 
 def partition_name(day: date) -> str:
-    return f"{PARTITION_TABLE}_{day:%Y_%m}"
+    return f"{PARTITION_TABLE}_{day:%Y%m}"
 
 
 def ensure_partition(session: Session, day: date) -> str:

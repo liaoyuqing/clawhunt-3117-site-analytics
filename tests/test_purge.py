@@ -27,10 +27,10 @@ def test_purge_drops_whole_partition_older_than_cutoff(db_session, engine):
     add_event(db_session, occurred_at=datetime(2025, 1, 10, 10, 0, tzinfo=timezone.utc))
     db_session.commit()
     result = purge_old_events(db_session, retention_days=180, now=NOW)
-    assert "site_analytics_event_2025_01" in result["dropped"]
+    assert "site_analytics_event_202501" in result["dropped"]
     with engine.connect() as conn:
         exists = conn.execute(
-            text("SELECT to_regclass('site_analytics_event_2025_01')")
+            text("SELECT to_regclass('site_analytics_event_202501')")
         ).scalar_one()
     assert exists is None
 
@@ -41,7 +41,7 @@ def test_purge_trims_partition_straddling_the_cutoff(db_session, engine):
     add_event(db_session, occurred_at=datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc))
     db_session.commit()
     result = purge_old_events(db_session, retention_days=180, now=NOW)
-    assert "site_analytics_event_2026_06" not in result["dropped"]
+    assert "site_analytics_event_202606" not in result["dropped"]
     assert result["deleted_rows"] == 1
     with engine.connect() as conn:
         remaining = conn.execute(

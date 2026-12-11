@@ -45,11 +45,7 @@ from app.services.request_guard import (  # noqa: E402
     request_origin,
     request_site_id,
 )
-from app.services.visitor import (  # noqa: E402
-    InMemorySaltStore,
-    _ttl_until_next_day,
-    visitor_id,
-)
+from app.services.visitor import ConfigError, daily_salt, visitor_id  # noqa: E402
 from app.tasks.aggregate_daily import aggregate_day  # noqa: E402
 from app.tasks.purge_old_events import (  # noqa: E402
     partition_expired,
@@ -128,7 +124,10 @@ def main() -> int:
         columns = [
             row[1]
             for row in session.execute(text("PRAGMA table_info(site_analytics_event)"))
+            if row[1] != "rowid"
         ]
+        check("SQLite quick check excludes the implicit rowid column",
+              "rowid" not in columns and len(columns) == 17, str(columns))
         check("event table exposes exactly the 17 documented columns",
               set(columns) == EXPECTED_COLUMNS, str(sorted(set(columns) ^ EXPECTED_COLUMNS)))
         check("event table has no raw IP or full user-agent column",
@@ -192,17 +191,23 @@ def main() -> int:
               and visitor_id("192.0.2.1", "Browser/A", "salt-1")
               == visitor_id("192.0.2.1", "Browser/A", "salt-1"))
 
-        late = datetime(2026, 12, 1, 23, 59, 0, tzinfo=timezone.utc)
-        early = datetime(2026, 12, 1, 0, 0, 10, tzinfo=timezone.utc)
-        check("salt TTL ends at the next UTC midnight, not at a local one",
-              _ttl_until_next_day(DAY, now=late) == 60
-              and _ttl_until_next_day(DAY, now=early) == 86390,
-              f"{_ttl_until_next_day(DAY, now=late)} / {_ttl_until_next_day(DAY, now=early)}")
-        salts = InMemorySaltStore()
-        day_salt = salts.get_or_create(DAY)
-        check("one salt per UTC day, rotation only across the UTC boundary",
-              salts.get_or_create(DAY) == day_salt
-              and salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
+        day_salt = daily_salt(DAY, "offline-root-secret")
+        expected_day = hmac.new(
+            b"offline-root-secret", b"salt:2026-12-01", hashlib.sha256
+        ).hexdigest()[:32]
+        check("daily salt is deterministic for one UTC day",
+              day_salt == expected_day
+              and daily_salt(DAY, "offline-root-secret") == day_salt,
+              day_salt)
+        check("daily salt rotates across UTC days and root secrets",
+              daily_salt(DAY + timedelta(days=1), "offline-root-secret") != day_salt
+              and daily_salt(DAY, "another-root-secret") != day_salt)
+        try:
+            daily_salt(DAY, "")
+            missing_secret_failed = False
+        except ConfigError:
+            missing_secret_failed = True
+        check("missing root salt secret raises ConfigError", missing_secret_failed)
 
         check("server-side privacy signals are parsed independently",
               privacy_opt_out({"DNT": " TRUE "})

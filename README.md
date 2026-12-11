@@ -7,7 +7,7 @@ third-party analytics SDK.  Browsers with DNT or GPC enabled are not measured,
 no cookie is written, and raw IP addresses and full user-agent strings are never
 persisted.
 
-Stack: Python 3.11+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16, Redis, React +
+Stack: Python 3.11+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16, React +
 TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 
 ## Repository layout
@@ -17,7 +17,7 @@ TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/api/collect.py` | `POST /api/site/collect` event intake |
 | `app/api/summary.py` | admin summary endpoint and local IAM stub |
 | `app/services/events.py` | whitelist, sanitisation, truncation |
-| `app/services/visitor.py` | HMAC visitor hash and salt stores |
+| `app/services/visitor.py` | HMAC visitor hash and stateless daily salt |
 | `app/services/privacy.py` | server-side DNT/GPC parser |
 | `app/services/request_guard.py` | site registry and origin allowlist for the collector |
 | `app/logging_redaction.py` | access-log IP and X-Forwarded-For redaction |
@@ -31,6 +31,7 @@ TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `tests/` | pytest suite against PostgreSQL 16 |
 | `scripts/offline_checks.py` | static checks without a database |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database |
+| `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe: column set, partition parent, month names |
 | `scripts/log_redaction_demo.py` | deterministic evidence run for access-log redaction |
 | `scripts/selftest.sh` / `scripts/selftest.ps1` | compose up, migrate, pytest, migrate down |
 | `docker-compose.yml` | disposable PostgreSQL 16 for the self test |
@@ -43,7 +44,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
 pip install -r requirements-dev.txt
 set DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/site_analytics
-set REDIS_URL=redis://localhost:6379/0
+set VISITOR_SALT_SECRET=<at least 32 random bytes, env only>
 alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
@@ -76,6 +77,7 @@ Three tiers, from no database at all to the full suite:
 | `python scripts/offline_e2e.py` | Python only | end to end on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, retention helpers, site/origin guards, log redaction |
 | `python scripts/log_redaction_demo.py` | Python only | two synthetic access-log records arrive as `[client-address]`; exits 0 only when no literal address remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
+| `python scripts/pg_schema_check.py` | PostgreSQL 16 | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert |
 
 Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (N checks)`,
 `OFFLINE E2E OK (N checks)`) and exit non-zero on the first failure.  The self
@@ -90,13 +92,12 @@ hard-coded.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
-| `REDIS_URL` | `redis://localhost:6379/0` | salt store; `memory://` selects the in-memory store |
+| `VISITOR_SALT_SECRET` | **required** | root secret for the daily salt KDF; only read from the environment, missing/blank stops startup |
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
 | `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; empty denies every presented origin |
 | `ALLOW_MISSING_ORIGIN` | `false` | opt-out for privacy extensions: when true, requests with neither `Origin` nor `Referer` are accepted; the deployment explicitly accepts the residual risk |
 | `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
-| `SALT_KEY_PREFIX` | `analytics:salt:` | Redis key prefix |
 | `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
 | `COLLECT_MAX_BODY_BYTES` | `32768` | larger bodies are acknowledged and dropped |
 
@@ -160,38 +161,37 @@ in `app/services/events.py`.
 
 ## Visitor id and daily salt
 
-`visitor_id = HMAC-SHA256(key=salt, message=ip + "|" + user_agent)[:32]`.
+`visitor_id = HMAC-SHA256(key=daily_salt, message=ip + "|" + user_agent)[:32]`.
 The salt is an HMAC key, not a concatenated suffix, so a leaked hash cannot be
 attacked with length extension; the raw IP and user agent live only inside the
 function call frame and are never persisted or logged.
 
-The salt is a 32-hex random value stored in Redis:
+The daily salt is **derived, never stored**.  `VISITOR_SALT_SECRET` is the only
+root secret and is read only from the environment; a missing or blank value
+raises `ConfigError` in `create_app()`, so the process refuses to start:
 
-- key: `analytics:salt:{YYYY-MM-DD}` (UTC day from the salt backend);
-- clock: `RedisSaltStore.server_now()` uses `Redis TIME`; if that command is
-  unavailable the collector falls back to PostgreSQL `now()`; the local process
-  clock is never used to pick the salt date or TTL, so moving the application
-  clock cannot replay yesterday's salt;
-- creation: `SET key value NX EX <seconds until next UTC midnight, measured from
-  the server time>`;
-- rotation: a new key and value every day at 00:00 UTC, and the previous key
-  expires at the next UTC midnight; the hash therefore cannot be linked across
-  days.  If a salt were leaked it would expose only same-day linkability for
-  that one UTC day; it cannot re-identify a visitor on any other day.
+```text
+daily_salt(day) = HMAC-SHA256(VISITOR_SALT_SECRET, "salt:" + day.isoformat())[:32]
+```
 
-`SaltStore` has two implementations: `RedisSaltStore` for production and
-`InMemorySaltStore` for tests.  The API resolves the store through
-`get_salt_store()`, so tests override it without a Redis server.  In production
-Redis is a hard dependency for event intake; if it is unavailable the collector
-returns an error rather than persisting a salt-less hash.
+- the date is the UTC day from PostgreSQL `now()` in the collector, not from the
+  process clock, so moving the application clock cannot replay yesterday;
+- the value is cached in-process per `(secret, day)`; the same UTC day always
+  derives the same value, and the next 00:00 UTC derives a new one;
+- no Redis key, database row or file holds the secret or any daily salt;
+- a leaked daily salt exposes only same-day linkability for that one date.  A
+  leaked root secret would expose every day, which is why it is env-only and
+  never committed; rotate it after any suspected disclosure.
 
 ## Storage and partitioning
 
 `site_analytics_event` is `PARTITION BY RANGE (occurred_at)` with one partition
-per UTC month, e.g. `site_analytics_event_2026_12`.  The migration creates the
+per UTC month, e.g. `site_analytics_event_202612`.  The migration creates the
 first partitions and installs `ensure_site_analytics_partition(date)`, which the
 collector calls before inserting so a new month is created on demand.  Indexes:
-`(site_id, occurred_at)` and `(event_name, occurred_at)`.
+`(site_id, occurred_at)` and `(event_name, occurred_at)`.  `tests/test_pg_schema.py`
+asserts this against a real PostgreSQL 16 server, not only against the SQLite
+model; the captured run is `docs/checks/pg-schema.log`.
 
 `site_analytics_daily` keeps one row per `(site_id, day)` with `pv`, `uv`, and the
 visit/join step counts.  `python -m app.cli aggregate --day YYYY-MM-DD` upserts
@@ -264,9 +264,9 @@ rejected rather than treated as global access.
 
 ## Tests and evidence
 
-- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 54 tests
+- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 58 tests
   run Alembic on a clean schema, assert the exact `site_analytics_event` column set,
-  the partition key, the whitelist drop path, the server-clock salt rotation, the
+  the partition key, the whitelist drop path, the DB-clock daily-salt rotation, the
   aggregate upsert, the partition purge, the seeded summary funnel counts and the
   summary/daily-row equality.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
@@ -275,17 +275,19 @@ rejected rather than treated as global access.
 - `python scripts/offline_checks.py` does not connect to PostgreSQL or the
   network; it checks the migration SQL, model columns, whitelist, routes, salt
   code, daily-only summary and the TypeScript privacy branches, then prints
-  `OFFLINE CHECKS OK (25 checks)`.
-- `python scripts/offline_e2e.py` (33 checks) builds the schema with `Base.metadata.create_all`
+  `OFFLINE CHECKS OK (26 checks)`.
+- `python scripts/offline_e2e.py` (35 checks) builds the schema with `Base.metadata.create_all`
   on in-memory SQLite, feeds events through the real collector and aggregate
   code, and asserts the whitelist drop, the `form_error` field-name-only rule,
-  the PV/UV source, both funnels, the daily-row equality, the server-clock salt,
+  the PV/UV source, both funnels, the daily-row equality, the env-only daily salt,
   the 17-column set, the fail-closed origin guard, HMAC visitor ids, server-side
-  privacy headers and traceback redaction.
+  privacy headers, traceback redaction, the explicit SQLite `rowid` exclusion and
+  the env-only daily-salt derivation.
 - Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log`,
   `docs/checks/offline-checks.log`, `docs/checks/offline-e2e.log`,
   `docs/checks/log-redaction.log`, `docs/checks/alembic.log`,
-  `docs/checks/alembic-down.log` and `docs/checks/selftest.log`.
+  `docs/checks/alembic-down.log`, `docs/checks/selftest.log` and
+  `docs/checks/pg-schema.log`.
 - `tests/test_request_guard.py` covers site registration and Origin/Referer
   allowlisting, including the default-deny empty allowlist;
   `tests/test_log_redaction.py` covers filter installation and the collector
@@ -293,13 +295,15 @@ rejected rather than treated as global access.
 
 ## Known boundaries
 
-- Redis is not bundled; the deployment provides it (the salt store is the only
-  Redis use).
+- No Redis dependency is used or required: the daily salt is derived in-process
+  from `VISITOR_SALT_SECRET`; rate limiting is left to the deployment edge.
 - The aggregate and purge commands are CLI entry points; the deployment scheduler
   (cron, systemd timer or a job runner) is outside this repository.
 - Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy
   models can also be created on SQLite (that is what `offline_e2e.py` does);
-  `JSONB` and `uuid` are dialect variants in `app/models.py`.
+  `JSONB` and `uuid` are dialect variants in `app/models.py`.  The SQLite run is a
+  quick smoke check; the authoritative column set, partition parent and month
+  names are asserted on PostgreSQL 16 by `tests/test_pg_schema.py`.
 - The collector hashes the direct peer address only and deliberately ignores
   `X-Forwarded-For`; behind a reverse proxy that changes the peer address, the
   deployment must terminate at the proxy and forward the real client address at

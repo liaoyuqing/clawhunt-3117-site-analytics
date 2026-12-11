@@ -60,7 +60,7 @@ def main() -> int:
     )
     check(
         "migration defines the monthly partition helper",
-        "ensure_site_analytics_partition" in migration,
+        "ensure_site_analytics_partition" in migration and "YYYYMM" in migration,
     )
     banned = re.compile(r"(^|_)(ip|ip_address|remote_addr|client_ip|user_agent|ua)($|_)")
     columns = model_columns(models)
@@ -93,8 +93,13 @@ def main() -> int:
         '"/summary"' in summary and "analytics:read" in summary and "X-Sites" in summary,
     )
     check(
-        "daily salt key rotates through Redis with SET NX EX",
-        "analytics:salt:" in visitor and "nx=True" in visitor and "ex=" in visitor,
+        "daily salt is derived from the env root secret with HMAC-SHA256",
+        "VISITOR_SALT_SECRET" in config
+        and "visitor_salt_secret" in config
+        and "hmac.new" in visitor
+        and '"salt:"' in visitor
+        and "lru_cache" in visitor
+        and "ConfigError" in visitor,
     )
     check(
         "visitor id is HMAC-SHA256 keyed by the daily salt",
@@ -144,11 +149,11 @@ def main() -> int:
         and "func.sum(SiteAnalyticsDaily.pv)" in summary,
     )
     check(
-        "collector asks the salt backend for the date, not the local clock",
-        "server_now" in collect
-        and "SELECT now()" in collect
-        and "server_now" in visitor
-        and ".time()" in visitor,
+        "collector uses the PostgreSQL clock and the stateless daily salt",
+        "SELECT now()" in collect
+        and "daily_salt" in collect
+        and "get_salt_store" not in collect
+        and "RedisSaltStore" not in visitor,
     )
     check(
         "origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit",
@@ -190,6 +195,11 @@ def main() -> int:
     ]
     hits = [path.name for path in sources if sdk.search(path.read_text(encoding="utf-8"))]
     check("no third-party analytics SDK is referenced", hits == [], ", ".join(hits))
+    requirements = read("requirements.txt")
+    check(
+        "no Redis dependency remains",
+        "redis" not in requirements.lower() and "RedisSaltStore" not in visitor,
+    )
 
     for name, ok, detail in RESULTS:
         if ok:

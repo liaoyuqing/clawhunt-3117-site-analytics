@@ -16,7 +16,7 @@ if "3117" not in TEST_DATABASE_URL:
     raise RuntimeError("refusing to reset a database that is not dedicated to this order")
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
-os.environ["REDIS_URL"] = "memory://"
+os.environ["VISITOR_SALT_SECRET"] = "test-root-secret-3117-do-not-reuse"
 os.environ["REGISTERED_SITE_IDS"] = (
     "11111111-1111-4111-8111-111111111111,"
     "22222222-2222-4222-8222-222222222222"
@@ -31,7 +31,6 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services.visitor import InMemorySaltStore, get_salt_store  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -70,8 +69,5 @@ def db_session(engine):
 
 @pytest.fixture
 def client():
-    store = InMemorySaltStore()
-    app.dependency_overrides[get_salt_store] = lambda: store
     with TestClient(app) as test_client:
         yield test_client
-    app.dependency_overrides.clear()
