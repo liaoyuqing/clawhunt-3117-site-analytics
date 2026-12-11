@@ -1,0 +1,18 @@
+﻿
+ RUN  v2.1.9 E:/AI接单/Clawhunt/delivery/work/3117/repo/site-web
+
+ ✓ tests/track.test.ts > privacy signals > sends nothing when navigator.doNotTrack is 1
+ ✓ tests/track.test.ts > privacy signals > sends nothing when window.doNotTrack is 1
+ ✓ tests/track.test.ts > privacy signals > sends nothing when Global Privacy Control is enabled
+ ✓ tests/track.test.ts > whitelist > drops events outside the whitelist before any network call
+ ✓ tests/track.test.ts > whitelist > drops an invalid step value
+ ✓ tests/track.test.ts > payload > posts the documented payload with sendBeacon
+ ✓ tests/track.test.ts > payload > keeps only the field name for form_error
+ ✓ tests/track.test.ts > payload > falls back to fetch with keepalive when sendBeacon returns false
+ ✓ tests/track.test.ts > payload > never writes a cookie
+
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+   Start at  12:57:31
+   Duration  8.09s (transform 62ms, setup 0ms, collect 67ms, tests 63ms, environment 946ms, prepare 162ms)
+

@@ -1,0 +1,75 @@
+"""ORM models for collected events and daily aggregates."""
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import (
+    Date,
+    DateTime,
+    Integer,
+    PrimaryKeyConstraint,
+    String,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class SiteAnalyticsEvent(Base):
+    """One browser event.  The table is range-partitioned by occurred_at."""
+
+    __tablename__ = "site_analytics_event"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", "occurred_at", name="pk_site_analytics_event"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    site_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    event_name: Mapped[str] = mapped_column(String(32), nullable=False)
+    visitor_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    path: Mapped[str] = mapped_column(String(512), nullable=False, default="/")
+    referrer_domain: Mapped[str | None] = mapped_column(String(255))
+    utm: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    device_type: Mapped[str] = mapped_column(String(16), nullable=False, default="other")
+    step: Mapped[str | None] = mapped_column(String(8))
+    field_name: Mapped[str | None] = mapped_column(String(32))
+    props: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SiteAnalyticsDaily(Base):
+    """One per-site, per-UTC-day aggregate produced by the daily task."""
+
+    __tablename__ = "site_analytics_daily"
+    __table_args__ = (
+        UniqueConstraint("site_id", "day", name="uq_site_analytics_daily_site_day"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    site_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    pv: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    uv: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    visit_step_1: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    visit_step_2: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    visit_submit: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    join_step_1: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    join_step_2: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    join_step_3: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    join_submit: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

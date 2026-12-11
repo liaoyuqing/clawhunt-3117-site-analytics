@@ -1,0 +1,6 @@
+﻿.........................                                                [100%]
+============================= slowest 3 durations =============================
+1.89s setup    tests/test_aggregate.py::test_aggregate_day_counts
+0.84s call     tests/test_collect_api.py::test_whitelisted_event_is_stored_and_sanitised
+0.75s call     tests/test_collect_api.py::test_non_whitelisted_event_is_not_stored
+25 passed in 14.77s

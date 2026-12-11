@@ -1,0 +1,119 @@
+"""AC3: whitelist enforcement, sanitisation and the server-side privacy switch."""
+from __future__ import annotations
+
+from sqlalchemy import text
+
+
+
+def _count(engine) -> int:
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT count(*) FROM site_analytics_event")).scalar_one()
+
+
+def _row(engine):
+    with engine.connect() as conn:
+        return conn.execute(
+            text(
+                "SELECT event_name, path, referrer_domain, utm, device_type, visitor_id, "
+                "step, field_name, props FROM site_analytics_event"
+            )
+        ).one()
+
+
+def test_whitelisted_event_is_stored_and_sanitised(client, engine):
+    response = client.post(
+        "/api/site/collect",
+        json={
+            "event": "page_view",
+            "path": "/join?phone=13800000000#top",
+            "referrer": "https://news.example.com/a?b=1",
+            "utm": {"source": "news", "bogus": "drop-me"},
+            "device": "mobile",
+        },
+    )
+    assert response.status_code == 204
+    row = _row(engine)
+    assert row.event_name == "page_view"
+    assert row.path == "/join"
+    assert row.referrer_domain == "news.example.com"
+    assert row.utm == {"source": "news"}
+    assert row.device_type == "mobile"
+    assert len(row.visitor_id) == 32
+
+
+def test_non_whitelisted_event_is_not_stored(client, engine):
+    before = _count(engine)
+    for payload in (
+        {"event": "purchase", "props": {"amount": 1}},
+        {"event": "visit_step", "props": {"step": "9"}},
+        {"event": "join_step", "props": {"step": "4"}},
+    ):
+        response = client.post("/api/site/collect", json=payload)
+        assert response.status_code == 204
+    assert _count(engine) == before
+
+
+def test_form_error_keeps_field_name_and_drops_value(client, engine):
+    response = client.post(
+        "/api/site/collect",
+        json={
+            "event": "form_error",
+            "props": {"field": "phone", "value": "13800000000", "note": "raw text"},
+        },
+    )
+    assert response.status_code == 204
+    row = _row(engine)
+    assert row.event_name == "form_error"
+    assert row.field_name == "phone"
+    assert row.props == {}
+    assert "13800000000" not in str(row.props)
+
+
+def test_form_error_with_unknown_field_is_dropped(client, engine):
+    before = _count(engine)
+    response = client.post(
+        "/api/site/collect",
+        json={"event": "form_error", "props": {"field": "not-a-form-field", "value": "x"}},
+    )
+    assert response.status_code == 204
+    assert _count(engine) == before
+
+
+def test_sec_gpc_header_discards_without_storing(client, engine):
+    before = _count(engine)
+    response = client.post(
+        "/api/site/collect",
+        headers={"Sec-GPC": "1"},
+        json={"event": "page_view"},
+    )
+    assert response.status_code == 204
+    assert _count(engine) == before
+
+
+def test_dnt_header_discards_without_storing(client, engine):
+    before = _count(engine)
+    response = client.post(
+        "/api/site/collect",
+        headers={"DNT": "1"},
+        json={"event": "page_view"},
+    )
+    assert response.status_code == 204
+    assert _count(engine) == before
+
+
+def test_batch_is_capped_at_twenty(client, engine):
+    payload = [{"event": "page_view"} for _ in range(25)]
+    response = client.post("/api/site/collect", json=payload)
+    assert response.status_code == 204
+    assert _count(engine) == 20
+
+
+def test_same_visitor_hash_within_one_day(client, engine):
+    client.post("/api/site/collect", json={"event": "page_view"})
+    client.post("/api/site/collect", json={"event": "page_view"})
+    with engine.connect() as conn:
+        visitors = conn.execute(
+            text("SELECT DISTINCT visitor_id FROM site_analytics_event")
+        ).scalars().all()
+    assert len(visitors) == 1
+    assert len(visitors[0]) == 32

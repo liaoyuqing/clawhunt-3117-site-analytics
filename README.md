@@ -1,0 +1,224 @@
+# Self-hosted site analytics (S4-SITE-044)
+
+Lightweight, first-party analytics for the public site: page views, CTA clicks,
+visit and join form funnels, and form validation errors.  The service runs on the
+customer cloud account, stores data in PostgreSQL 16, and never loads a
+third-party analytics SDK.  Browsers with DNT or GPC enabled are not measured,
+no cookie is written, and raw IP addresses and full user-agent strings are never
+persisted.
+
+Stack: Python 3.11+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16, Redis, React +
+TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `app/api/collect.py` | `POST /api/site/collect` event intake |
+| `app/api/summary.py` | admin summary endpoint and local IAM stub |
+| `app/services/events.py` | whitelist, sanitisation, truncation |
+| `app/services/visitor.py` | anonymous visitor hash and salt stores |
+| `app/services/partitions.py` | monthly partition helper |
+| `app/tasks/aggregate_daily.py` | daily PV/UV and funnel aggregate |
+| `app/tasks/purge_old_events.py` | 180-day retention |
+| `app/cli.py` | `aggregate` and `purge` commands |
+| `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
+| `site-web/src/lib/track.ts` | browser `track(event, props)` |
+| `site-web/tests/track.test.ts` | DNT/GPC, whitelist, payload tests |
+| `tests/` | pytest suite against PostgreSQL 16 |
+| `scripts/offline_checks.py` | static checks without a database |
+| `docs/checks/` | captured test output used by the delivery report |
+
+## Quick start
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate   POSIX: source .venv/bin/activate
+pip install -r requirements-dev.txt
+set DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/site_analytics
+set REDIS_URL=redis://localhost:6379/0
+alembic upgrade head
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+```bash
+cd site-web
+npm install
+npm test
+```
+
+Run the API tests against a dedicated PostgreSQL 16 database (the fixture
+resets the `public` schema, so never point it at a shared database):
+
+```bash
+set TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/site_analytics_test_3117
+alembic upgrade head
+pytest
+python scripts/offline_checks.py
+```
+
+The test fixture refuses to run unless the database name contains `3117`.
+
+## Configuration
+
+All settings are environment variables (`app/config.py`); no credential is
+hard-coded.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
+| `REDIS_URL` | `redis://localhost:6379/0` | salt store; `memory://` selects the in-memory store |
+| `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent |
+| `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
+| `SALT_KEY_PREFIX` | `analytics:salt:` | Redis key prefix |
+| `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
+| `COLLECT_MAX_BODY_BYTES` | `32768` | larger bodies are acknowledged and dropped |
+
+## Collected fields (inventory)
+
+| Stored field | Source | Notes |
+| --- | --- | --- |
+| `event_name` | `event` | one of the five whitelisted names |
+| `path` | `path` | path only; query string and fragment are removed |
+| `referrer_domain` | `referrer` | host name only, lower-cased, at most 255 chars |
+| `utm` | `utm` | JSONB with only `source`, `medium`, `campaign`, `content`, `term` |
+| `device_type` | `device` | `desktop`, `mobile`, `tablet` or `other` |
+| `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
+| `field_name` | `props.field` | only for `form_error`; values are discarded |
+| `props` | `props` | sanitised JSONB; `form_error` is always `{}`, `cta_click` keeps `cta` |
+| `visitor_id` | server | 32 hex chars: `sha256(ip + "|" + ua + "|" + daily_salt)[:32]` |
+| `occurred_at` | server | UTC timestamp, partition key |
+
+Not stored: raw IP address, full user-agent string, cookies, form field values,
+query strings, request headers, or any client identifier that survives a day.
+
+## Event whitelist
+
+| Event | Allowed props | Persisted value |
+| --- | --- | --- |
+| `page_view` | none | `path` |
+| `cta_click` | `cta` | `props.cta`, at most 64 chars |
+| `visit_step` | `step` in `1`, `2`, `submit` | `step` column |
+| `join_step` | `step` in `1`, `2`, `3`, `submit` | `step` column |
+| `form_error` | `field` in the form field allowlist | `field_name` only |
+
+Anything else is acknowledged with `204` and discarded.  The browser check in
+`site-web/src/lib/track.ts` is a convenience; the server re-validates every event
+in `app/services/events.py`.
+
+## Privacy controls
+
+- The front end checks `navigator.doNotTrack`, `window.doNotTrack` and
+  `navigator.globalPrivacyControl` before building a payload.  When a signal is
+  present, `track()` returns `false` and neither `sendBeacon` nor `fetch` is called.
+- The server independently drops the whole request when `DNT: 1` or `Sec-GPC: 1`
+  is present, so a modified client cannot bypass the switch.
+- No cookie is read or written anywhere in `site-web`; the beacon body carries no
+  cookie and the fallback `fetch` uses `credentials: "omit"`.
+- Raw IP and user agent are used only inside `visitor_id()` and are never logged;
+  log lines that need to identify a value use the short `mask()` digest.
+
+## Visitor id and daily salt
+
+`visitor_id = sha256(ip + "|" + user_agent + "|" + salt)[:32]`.
+
+The salt is a 32-hex random value stored in Redis:
+
+- key: `analytics:salt:{YYYY-MM-DD}` (UTC day);
+- creation: `SET key value NX EX <seconds until next UTC midnight>`;
+- rotation: a new key and value every day, and the previous key expires at the
+  next midnight; the hash therefore cannot be linked across days.
+
+`SaltStore` has two implementations: `RedisSaltStore` for production and
+`InMemorySaltStore` for tests.  The API resolves the store through
+`get_salt_store()`, so tests override it without a Redis server.  In production
+Redis is a hard dependency for event intake; if it is unavailable the collector
+returns an error rather than persisting a salt-less hash.
+
+## Storage and partitioning
+
+`site_analytics_event` is `PARTITION BY RANGE (occurred_at)` with one partition
+per UTC month, e.g. `site_analytics_event_2026_12`.  The migration creates the
+first partitions and installs `ensure_site_analytics_partition(date)`, which the
+collector calls before inserting so a new month is created on demand.  Indexes:
+`(site_id, occurred_at)` and `(event_name, occurred_at)`.
+
+`site_analytics_daily` keeps one row per `(site_id, day)` with `pv`, `uv`, and the
+visit/join step counts.  `python -m app.cli aggregate --day YYYY-MM-DD` upserts
+it idempotently; schedule it after UTC midnight.
+
+Raw events are kept for 180 days.  `python -m app.cli purge --retention-days 180`
+drops a monthly partition when its whole range is older than the cutoff, and
+falls back to `DELETE` for the partition that straddles the cutoff.
+
+## API
+
+### `POST /api/site/collect`
+
+Body: one object or an array of up to 20 objects.
+
+```json
+{"event":"visit_step","props":{"step":"2"},"path":"/visit","referrer":"https://example.com/news","utm":{"source":"news"},"device":"mobile"}
+```
+
+Always returns `204` for accepted, discarded, oversized or privacy-signalled
+requests.  Optional `X-Site-Id` selects the site; otherwise `SITE_DEFAULT_ID` is
+used.
+
+### `GET /api/site-admin/analytics/summary?from=&to=`
+
+Requires the local IAM stub headers: `X-User-Id`, `X-Roles` (must contain
+`analytics:read` or `admin`) and `X-Sites` (comma-separated UUIDs, or `*`).
+Dates are ISO `YYYY-MM-DD`; `from <= to`; the span is at most 366 days.  Invalid
+input returns `422`; a missing user `401`; a missing role or site scope `403`.
+
+```json
+{
+  "trend": [{"day": "2026-12-01", "pv": 42, "uv": 17}],
+  "funnels": {
+    "visit": [{"step": "1", "count": 12}, {"step": "2", "count": 7}, {"step": "submit", "count": 3}],
+    "join": [{"step": "1", "count": 9}, {"step": "2", "count": 6}, {"step": "3", "count": 4}, {"step": "submit", "count": 2}]
+  }
+}
+```
+
+Empty days are included with zeros so a chart has a regular x-axis.  The query
+reads events directly (not the daily table), so the endpoint is correct even
+before the first aggregate run.
+
+## S2-IAM integration point
+
+`app/api/summary.py::get_principal()` is a stub.  Production replaces it with an
+S2-IAM token introspection call that returns the user id, roles and the site ids
+the user may read; the rest of the handler already filters every query by
+`site_id`.  The header contract is local-only and must not be exposed publicly.
+The required role is `analytics:read` (or `admin`), and an empty site scope is
+rejected rather than treated as global access.
+
+## Tests and evidence
+
+- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); it runs
+  Alembic on a clean schema, asserts the exact `site_analytics_event` column set,
+  the partition key, the whitelist drop path, the salt rotation, the aggregate
+  upsert, the partition purge and the seeded summary funnel counts.
+- `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
+  asserts zero calls under DNT and GPC, zero calls for non-whitelisted events,
+  the exact beacon payload, and that no cookie is written.
+- `python scripts/offline_checks.py` does not connect to PostgreSQL or the
+  network; it checks the migration SQL, model columns, whitelist, routes, salt
+  code and the TypeScript privacy branches, then prints
+  `OFFLINE CHECKS OK (N checks)`.
+- Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log` and
+  `docs/checks/offline-checks.log`.
+
+## Known boundaries
+
+- Redis is not bundled; the deployment provides it (the salt store is the only
+  Redis use).
+- The aggregate and purge commands are CLI entry points; the deployment scheduler
+  (cron, systemd timer or a job runner) is outside this repository.
+- The collector trusts the direct client address for the visitor hash and does
+  not implement a proxy allowlist; this is intentional for the first-party site
+  and documented so a reverse proxy deployment can add one.
+- No customer name, real person or production data is present; all example ids
+  and hosts are fictitious.

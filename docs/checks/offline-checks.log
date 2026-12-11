@@ -1,0 +1,16 @@
+﻿[ok] migration declares PARTITION BY RANGE (occurred_at)
+[ok] migration creates site_analytics_daily with its unique key
+[ok] migration defines the monthly partition helper
+[ok] ORM columns contain no raw IP or user-agent field
+[ok] event whitelist and step whitelists are declared
+[ok] form_error keeps only an allowlisted field name
+[ok] collect route rejects Sec-GPC and DNT server-side
+[ok] summary route requires analytics:read and a site scope
+[ok] daily salt key rotates through Redis with SET NX EX
+[ok] purge drops whole partitions before deleting rows
+[ok] CLI exposes aggregate and purge commands
+[ok] track honours DNT and GPC before sending
+[ok] track uses sendBeacon with a fetch keepalive fallback
+[ok] track never reads or writes a cookie
+[ok] no third-party analytics SDK is referenced
+OFFLINE CHECKS OK (15 checks)

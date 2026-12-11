@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Static checks that need neither PostgreSQL nor the network.
+
+Run from the repository root: python scripts/offline_checks.py
+"""
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, bool(ok), detail))
+
+
+def model_columns(source: str) -> set[str]:
+    tree = ast.parse(source)
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    names.add(item.target.id)
+    return names
+
+
+def main() -> int:
+    migration = read("alembic/versions/20261211_0001_site_analytics.py")
+    models = read("app/models.py")
+    events = read("app/services/events.py")
+    visitor = read("app/services/visitor.py")
+    collect = read("app/api/collect.py")
+    summary = read("app/api/summary.py")
+    purge = read("app/tasks/purge_old_events.py")
+    cli = read("app/cli.py")
+    track = read("site-web/src/lib/track.ts")
+
+    check(
+        "migration declares PARTITION BY RANGE (occurred_at)",
+        "PARTITION BY RANGE (occurred_at)" in migration,
+    )
+    check(
+        "migration creates site_analytics_daily with its unique key",
+        "site_analytics_daily" in migration
+        and "uq_site_analytics_daily_site_day" in migration,
+    )
+    check(
+        "migration defines the monthly partition helper",
+        "ensure_site_analytics_partition" in migration,
+    )
+    banned = re.compile(r"(^|_)(ip|ip_address|remote_addr|client_ip|user_agent|ua)($|_)")
+    columns = model_columns(models)
+    check(
+        "ORM columns contain no raw IP or user-agent field",
+        not any(banned.search(name) for name in columns) and "visitor_id" in columns,
+        str(sorted(name for name in columns if banned.search(name))),
+    )
+    allowed = {"page_view", "cta_click", "visit_step", "join_step", "form_error"}
+    check(
+        "event whitelist and step whitelists are declared",
+        all(f'"{name}"' in events for name in allowed)
+        and 'VISIT_STEPS = frozenset({"1", "2", "submit"})' in events
+        and 'JOIN_STEPS = frozenset({"1", "2", "3", "submit"})' in events,
+    )
+    check(
+        "form_error keeps only an allowlisted field name",
+        "FORM_FIELDS" in events and "props = {}" in events and "field_name" in events,
+    )
+    check(
+        "collect route rejects Sec-GPC and DNT server-side",
+        '"/collect"' in collect and 'sec-gpc' in collect and '"dnt"' in collect,
+    )
+    check(
+        "summary route requires analytics:read and a site scope",
+        '"/summary"' in summary and "analytics:read" in summary and "X-Sites" in summary,
+    )
+    check(
+        "daily salt key rotates through Redis with SET NX EX",
+        "analytics:salt:" in visitor and "nx=True" in visitor and "ex=" in visitor,
+    )
+    check(
+        "purge drops whole partitions before deleting rows",
+        "DROP TABLE IF EXISTS" in purge and "DELETE FROM" in purge,
+    )
+    check(
+        "CLI exposes aggregate and purge commands",
+        "aggregate" in cli and "purge" in cli and "retention-days" in cli,
+    )
+    check(
+        "track honours DNT and GPC before sending",
+        "doNotTrack" in track and "globalPrivacyControl" in track,
+    )
+    check(
+        "track uses sendBeacon with a fetch keepalive fallback",
+        "sendBeacon" in track and "'/api/site/collect'" in track and "keepalive" in track,
+    )
+    check("track never reads or writes a cookie", "document.cookie" not in track)
+    sdk = re.compile(
+        r"(google-analytics|googletagmanager|matomo|umami|segment\.(io|com)|mixpanel|hotjar|plausible)",
+        re.IGNORECASE,
+    )
+    sources = [
+        path
+        for path in ROOT.rglob("*")
+        if path.suffix in {".py", ".ts", ".tsx"}
+        and path != Path(__file__).resolve()
+        and "node_modules" not in path.parts
+        and ".venv" not in path.parts
+    ]
+    hits = [path.name for path in sources if sdk.search(path.read_text(encoding="utf-8"))]
+    check("no third-party analytics SDK is referenced", hits == [], ", ".join(hits))
+
+    for name, ok, detail in RESULTS:
+        if ok:
+            print(f"[ok] {name}")
+        else:
+            print(f"[fail] {name} {detail}".rstrip())
+    failures = [name for name, ok, _ in RESULTS if not ok]
+    if failures:
+        print(f"OFFLINE CHECKS FAILED ({len(failures)}/{len(RESULTS)} checks)")
+        return 1
+    print(f"OFFLINE CHECKS OK ({len(RESULTS)} checks)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

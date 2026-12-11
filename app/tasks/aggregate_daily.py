@@ -1,0 +1,73 @@
+"""Daily aggregation into site_analytics_daily (idempotent upsert)."""
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, time, timedelta, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.models import SiteAnalyticsDaily, SiteAnalyticsEvent
+
+
+def aggregate_day(session: Session, day: date) -> int:
+    """Aggregate one UTC day per site; running twice keeps one row per site."""
+    start = datetime.combine(day, time.min, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    event = SiteAnalyticsEvent
+    visit = event.event_name == "visit_step"
+    join = event.event_name == "join_step"
+    rows = session.execute(
+        select(
+            event.site_id,
+            event.org_id,
+            func.count().filter(event.event_name == "page_view").label("pv"),
+            func.count(func.distinct(event.visitor_id)).label("uv"),
+            func.count().filter(visit, event.step == "1").label("visit_step_1"),
+            func.count().filter(visit, event.step == "2").label("visit_step_2"),
+            func.count().filter(visit, event.step == "submit").label("visit_submit"),
+            func.count().filter(join, event.step == "1").label("join_step_1"),
+            func.count().filter(join, event.step == "2").label("join_step_2"),
+            func.count().filter(join, event.step == "3").label("join_step_3"),
+            func.count().filter(join, event.step == "submit").label("join_submit"),
+        )
+        .where(event.occurred_at >= start, event.occurred_at < end, event.deleted_at.is_(None))
+        .group_by(event.site_id, event.org_id)
+    ).all()
+    for row in rows:
+        values = {
+            "id": uuid.uuid4(),
+            "org_id": row.org_id,
+            "site_id": row.site_id,
+            "day": day,
+            "pv": row.pv,
+            "uv": row.uv,
+            "visit_step_1": row.visit_step_1,
+            "visit_step_2": row.visit_step_2,
+            "visit_submit": row.visit_submit,
+            "join_step_1": row.join_step_1,
+            "join_step_2": row.join_step_2,
+            "join_step_3": row.join_step_3,
+            "join_submit": row.join_submit,
+        }
+        stmt = pg_insert(SiteAnalyticsDaily).values(**values)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[SiteAnalyticsDaily.site_id, SiteAnalyticsDaily.day],
+            set_={
+                "org_id": stmt.excluded.org_id,
+                "pv": stmt.excluded.pv,
+                "uv": stmt.excluded.uv,
+                "visit_step_1": stmt.excluded.visit_step_1,
+                "visit_step_2": stmt.excluded.visit_step_2,
+                "visit_submit": stmt.excluded.visit_submit,
+                "join_step_1": stmt.excluded.join_step_1,
+                "join_step_2": stmt.excluded.join_step_2,
+                "join_step_3": stmt.excluded.join_step_3,
+                "join_submit": stmt.excluded.join_submit,
+                "updated_at": func.now(),
+            },
+        )
+        session.execute(stmt)
+    session.commit()
+    return len(rows)

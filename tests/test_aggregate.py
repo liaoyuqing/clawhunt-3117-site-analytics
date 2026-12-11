@@ -1,0 +1,44 @@
+"""Daily aggregation counts and idempotency."""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from sqlalchemy import func, select
+
+from app.models import SiteAnalyticsDaily
+from app.tasks.aggregate_daily import aggregate_day
+from support import SITE_A, add_event
+
+DAY = date(2026, 12, 1)
+NOON = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+def _seed(session) -> None:
+    add_event(session, visitor_id="v1", occurred_at=NOON)
+    add_event(session, visitor_id="v1", occurred_at=NOON)
+    add_event(session, visitor_id="v2", occurred_at=NOON)
+    for step in ("1", "1", "2", "submit"):
+        add_event(session, event_name="visit_step", step=step, visitor_id="v1", occurred_at=NOON)
+    for step in ("1", "2", "3", "submit"):
+        add_event(session, event_name="join_step", step=step, visitor_id="v1", occurred_at=NOON)
+    session.commit()
+
+
+def test_aggregate_day_counts(db_session):
+    _seed(db_session)
+    assert aggregate_day(db_session, DAY) == 1
+    row = db_session.execute(select(SiteAnalyticsDaily)).scalar_one()
+    assert row.site_id == SITE_A
+    assert (row.pv, row.uv) == (3, 2)
+    assert (row.visit_step_1, row.visit_step_2, row.visit_submit) == (2, 1, 1)
+    assert (row.join_step_1, row.join_step_2, row.join_step_3, row.join_submit) == (1, 1, 1, 1)
+
+
+def test_aggregate_is_idempotent(db_session):
+    _seed(db_session)
+    aggregate_day(db_session, DAY)
+    aggregate_day(db_session, DAY)
+    count = db_session.execute(select(func.count()).select_from(SiteAnalyticsDaily)).scalar_one()
+    row = db_session.execute(select(SiteAnalyticsDaily)).scalar_one()
+    assert count == 1
+    assert (row.pv, row.uv) == (3, 2)
