@@ -249,16 +249,18 @@ def main() -> int:
               and first != visitor_id("192.0.2.1", "Browser/A", SALT + "x")
               and len(first) == 32
               and all(char in "0123456789abcdef" for char in first))
+        ip_hash = hashlib.sha256(b"192.0.2.1").hexdigest()
+        ua_hash = hashlib.sha256(b"Browser/A").hexdigest()
         expected = hmac.new(
-            SALT.encode("utf-8"), b"192.0.2.1|Browser/A", hashlib.sha256
+            SALT.encode("utf-8"), (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
         ).hexdigest()[:32]
-        check("visitor id is HMAC-SHA256 keyed by the daily salt",
+        check("visitor id is HMAC-SHA256 over separate IP and UA hashes",
               first == expected and "192.0.2.1" not in first, first)
-        check("visitor id changes when only the salt rotates",
-              visitor_id("192.0.2.1", "Browser/A", "salt-1")
-              != visitor_id("192.0.2.1", "Browser/A", "salt-2")
-              and visitor_id("192.0.2.1", "Browser/A", "salt-1")
-              == visitor_id("192.0.2.1", "Browser/A", "salt-1"))
+        check("visitor id changes per component and when the salt rotates",
+              visitor_id("192.0.2.9", "Browser/A", SALT) != first
+              and visitor_id("192.0.2.1", "Browser/B", SALT) != first
+              and visitor_id("192.0.2.1", "Browser/A", SALT + "x") != first
+              and visitor_id("192.0.2.1", "Browser/A", SALT) == first)
 
         salts = InMemorySaltStore()
         day_salt = salts.get_or_create(DAY)

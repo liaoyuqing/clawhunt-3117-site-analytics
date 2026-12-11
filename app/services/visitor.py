@@ -1,6 +1,8 @@
 """Anonymous visitor ids and a Redis-backed daily salt.
 
-The raw IP and user agent exist only inside visitor_id(); they are never
+The raw IP and user agent exist only inside visitor_id(); the IP hash and the
+UA hash are computed separately with SHA-256, concatenated, and then keyed by
+the daily salt with HMAC-SHA256.  Neither component hash nor the raw values are
 written to the database, logs or responses.
 
 The salt is runtime data, not configuration: for each UTC day a new 32-byte
@@ -52,14 +54,26 @@ class SaltStoreError(RuntimeError):
     """The Redis salt store is unavailable or returned no usable value."""
 
 
-def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
-    """HMAC-SHA256(ip|ua, key=daily salt), truncated to 32 hex characters.
+def _component_hashes(ip_value: str, ua_value: str) -> tuple[str, str]:
+    """Return SHA-256 hex digests of the IP and the UA, computed separately."""
+    return (
+        hashlib.sha256(ip_value.encode("utf-8")).hexdigest(),
+        hashlib.sha256(ua_value.encode("utf-8")).hexdigest(),
+    )
 
-    The salt is the HMAC key, not a concatenated suffix, so length extension
-    and prefix-collision tricks do not apply.  The raw IP and user agent live
-    only in this call frame; neither is stored or logged.
+
+def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
+    """Hash IP and UA separately, then HMAC-SHA256 with the daily salt.
+
+    This is deliberately not a single HMAC over ``ip|ua``: the platform
+    requirement is an IP hash plus a UA hash, each computed on its own, and
+    only the concatenation of those two digests is authenticated with the
+    daily salt.  The salt is the HMAC key, not a suffix.  The raw IP and user
+    agent live only in this call frame; neither is stored or logged.  The
+    result is truncated to 32 hex characters to match ``visitor_id CHAR(32)``.
     """
-    material = f"{ip_value}|{ua_value}".encode("utf-8")
+    ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
+    material = (ip_hash + ua_hash).encode("utf-8")
     return hmac.new(salt_value.encode("utf-8"), material, hashlib.sha256).hexdigest()[:32]
 
 

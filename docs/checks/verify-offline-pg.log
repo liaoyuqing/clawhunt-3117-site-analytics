@@ -8,7 +8,7 @@ OFFLINE VERIFY MODE=postgres
 [ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
 [ok] daily salt is per-day runtime data stored in Redis
-[ok] visitor id is HMAC-SHA256 keyed by the daily salt
+[ok] visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt
 [ok] log redaction also covers exception tracebacks
 [ok] log secret redaction is context-anchored, not bare hex
 [ok] purge drops whole partitions before deleting rows
@@ -32,7 +32,7 @@ OFFLINE VERIFY MODE=postgres
 [ok] migration names and creates monthly site_analytics_event_YYYYMM children
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
 [ok] visitor id is 32 lowercase hex and stable within one daily salt
-[ok] visitor id changes when the daily salt rotates, with the same IP and UA
+[ok] visitor id changes per component and when the daily salt rotates
 [ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
 [ok] referrer is reduced to a hostname and utm values are allowlisted
@@ -52,8 +52,8 @@ OFFLINE CHECKS OK (39 checks)
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable 32 hex hash of ip, ua and salt
-[ok] visitor id is HMAC-SHA256 keyed by the daily salt
-[ok] visitor id changes when only the salt rotates
+[ok] visitor id is HMAC-SHA256 over separate IP and UA hashes
+[ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates on the next UTC day
 [ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight
@@ -83,7 +83,7 @@ OFFLINE CHECKS OK (39 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-........................................................................ [ 80%]
-..................                                                       [100%]
-90 passed in 24.19s
-OFFLINE VERIFY OK (mode=postgres, checks=39, e2e=43, pytest=90 passed)
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 25.50s
+OFFLINE VERIFY OK (mode=postgres, checks=39, e2e=43, pytest=92 passed)

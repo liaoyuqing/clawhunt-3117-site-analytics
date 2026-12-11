@@ -11,8 +11,8 @@
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable 32 hex hash of ip, ua and salt
-[ok] visitor id is HMAC-SHA256 keyed by the daily salt
-[ok] visitor id changes when only the salt rotates
+[ok] visitor id is HMAC-SHA256 over separate IP and UA hashes
+[ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates on the next UTC day
 [ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to the next UTC midnight

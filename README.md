@@ -99,7 +99,7 @@ Three tiers, from no database at all to the full suite:
 | `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | requires the real key, runs both offline tiers and prints `OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)`; sufficient to review AC2, AC4's SQLite tier and the retention rule without PostgreSQL |
 | `python scripts/offline_checks.py` | Python only | 39 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist, privacy branches, PV/UV source, visitor hash, envelope encryption, referrer/utm rules, context-anchored secret redaction, pure retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: runs both offline tiers and the full pytest suite, then prints `OFFLINE VERIFY OK (mode=postgres, checks=39, e2e=43, pytest=90 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: runs both offline tiers and the full pytest suite, then prints `OFFLINE VERIFY OK (mode=postgres, checks=39, e2e=43, pytest=92 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
@@ -147,7 +147,7 @@ hard-coded.
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
 | `props` | `props` | sanitised JSONB; `form_error` is always `{}`, `cta_click` keeps `cta` |
-| `visitor_id` | server | 32 hex chars: `HMAC-SHA256(key=daily_salt, msg=ip + "|" + ua)[:32]` |
+| `visitor_id` | server | 32 hex chars: `HMAC-SHA256(key=daily_salt, msg=SHA256(ip) + SHA256(ua))[:32]`; the two component hashes are computed separately |
 | `occurred_at` | server | UTC timestamp, partition key |
 
 Not stored: raw IP address, full user-agent string, cookies, form field values,
@@ -178,9 +178,11 @@ in `app/services/events.py`.
   independent parser and the response carries `X-Analytics-Skipped: privacy`.
 - No cookie is read or written anywhere in `site-web`; the beacon body carries no
   cookie and the fallback `fetch` uses `credentials: "omit"`.
-- Raw IP and user agent are used only inside `visitor_id()` and are never persisted;
-  the collector does not read `X-Forwarded-For`, so a spoofed proxy header cannot
-  merge or split visitors.
+- Raw IP and user agent are used only inside `visitor_id()`; each is hashed with
+  SHA-256 separately, the two digests are concatenated, and the daily salt keys
+  the final HMAC-SHA256.  Neither raw value is persisted, and the collector does
+  not read `X-Forwarded-For`, so a spoofed proxy header cannot merge or split
+  visitors.
 - The collector never logs the address, and `install_log_redaction()` (called in
   `create_app()`) rewrites IPv4/IPv6 literals and `X-Forwarded-For` values in
   messages, `%` arguments and exception tracebacks before formatting, so neither
@@ -204,10 +206,17 @@ in `app/services/events.py`.
 
 ## Visitor id and daily salt
 
-`visitor_id = HMAC-SHA256(key=daily_salt, message=ip + "|" + user_agent)[:32]`.
-The salt is an HMAC key, not a concatenated suffix, so a leaked hash cannot be
-attacked with length extension; the raw IP and user agent live only inside the
-function call frame and are never persisted or logged.
+```text
+ip_hash    = SHA256(ip)
+ua_hash    = SHA256(user_agent)
+visitor_id = HMAC-SHA256(key=daily_salt, message=ip_hash + ua_hash)[:32]
+```
+
+The IP hash and the UA hash are computed separately, so the construction matches
+the stated "IP hash + UA hash + daily salt" requirement; it is not a single HMAC
+over `ip|ua`.  The salt is an HMAC key, not a concatenated suffix, so a leaked
+hash cannot be attacked with length extension.  The raw IP and user agent live
+only inside the function call frame and are never persisted or logged.
 
 The daily salt is **runtime data, not configuration or a secret**.  It is
 generated once per UTC day as 32 random bytes, envelope-encrypted, and stored in
@@ -345,9 +354,9 @@ rejected rather than treated as global access.
 ## Tests and evidence
 
 - `pytest` without `TEST_DATABASE_URL` exits 0: the offline tests run and the
-  PostgreSQL tests skip (47 passed, 43 skipped on the captured run).  With a
+  PostgreSQL tests skip (49 passed, 43 skipped on the captured run).  With a
   dedicated PostgreSQL 16 database the full suite runs Alembic on a clean
-  schema and reports **90 passed**; `docs/checks/pytest-pg16.log` starts with
+  schema and reports **92 passed**; `docs/checks/pytest-pg16.log` starts with
   the real `SELECT version()` line.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under navigator/window DNT, `navigator.msDoNotTrack` and GPC,

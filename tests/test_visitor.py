@@ -17,6 +17,7 @@ from app.services.visitor import (
     SALT_KEY_PREFIX,
     SaltCipher,
     SaltStoreError,
+    _component_hashes,
     mask,
     visitor_id,
 )
@@ -61,11 +62,37 @@ def test_visitor_id_is_stable_and_salt_dependent():
     assert all(char in "0123456789abcdef" for char in first)
 
 
-def test_visitor_id_is_hmac_sha256_keyed_by_the_daily_salt():
+def test_visitor_id_is_hmac_sha256_over_separate_component_hashes():
+    ip_hash = hashlib.sha256(b"192.0.2.10").hexdigest()
+    ua_hash = hashlib.sha256(b"ExampleBrowser/1.0").hexdigest()
     expected = hmac.new(
-        b"salt-a", b"192.0.2.10|ExampleBrowser/1.0", hashlib.sha256
+        b"salt-a", (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
     ).hexdigest()[:32]
     assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == expected
+
+
+def test_visitor_id_hashes_ip_and_ua_separately():
+    ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
+    assert ip_hash == hashlib.sha256(b"192.0.2.10").hexdigest()
+    assert ua_hash == hashlib.sha256(b"ExampleBrowser/1.0").hexdigest()
+    assert len(ip_hash) == 64 and len(ua_hash) == 64
+    expected = hmac.new(
+        b"salt-a", (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
+    ).hexdigest()[:32]
+    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == expected
+    # The old single-HMAC-over-ip|ua construction must not match.
+    legacy = hmac.new(
+        b"salt-a", b"192.0.2.10|ExampleBrowser/1.0", hashlib.sha256
+    ).hexdigest()[:32]
+    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") != legacy
+
+
+def test_visitor_id_changes_per_component():
+    base = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert visitor_id("192.0.2.11", "ExampleBrowser/1.0", "salt-a") != base
+    assert visitor_id("192.0.2.10", "ExampleBrowser/2.0", "salt-a") != base
+    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-b") != base
+    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == base
 
 
 def test_in_memory_store_reuses_one_salt_per_utc_day():

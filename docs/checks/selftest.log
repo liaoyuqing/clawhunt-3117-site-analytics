@@ -1,8 +1,14 @@
+[1/4] external TEST_DATABASE_URL provided; docker step skipped
+[2/4] alembic upgrade head
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
-........................................................................ [ 80%]
-..................                                                       [100%]
-90 passed in 25.33s
+[3/4] pytest (needs PostgreSQL 16)
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 24.41s
+[4/4] alembic downgrade base
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running downgrade 20261211_0001 -> , site analytics event (monthly partitions) and daily aggregate
+SELFTEST OK
+
