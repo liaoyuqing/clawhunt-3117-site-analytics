@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     site_default_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     registered_site_ids: str = ""
     allowed_origins: str = ""
+    allow_missing_origin: bool = False
     analytics_retention_days: int = Field(default=180, ge=1, le=3650)
     salt_key_prefix: str = "analytics:salt:"
     collect_max_batch: int = Field(default=20, ge=1, le=100)

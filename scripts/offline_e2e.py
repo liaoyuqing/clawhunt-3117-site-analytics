@@ -214,9 +214,15 @@ def main() -> int:
               and request_site_id(str(SITE_FUNNEL), guard) == SITE_FUNNEL)
         check("unregistered or malformed site ids are refused before storage",
               refused(str(SITE_PROBE)) and refused("not-a-uuid"))
-        check("origin allowlist accepts registered origins only",
+        opt_out = Settings(
+            registered_site_ids=f"{SITE_UV},{SITE_FUNNEL}",
+            allowed_origins="https://site.example.com",
+            allow_missing_origin=True,
+        )
+        check("origin allowlist fails closed on missing headers",
               request_origin(None, None) is None
-              and origin_is_allowed(None, guard)
+              and not origin_is_allowed(None, guard)
+              and origin_is_allowed(None, opt_out)
               and request_origin("https://site.example.com", None) == "https://site.example.com"
               and request_origin(None, "https://site.example.com/join?x=1") == "https://site.example.com"
               and origin_is_allowed("https://site.example.com", guard)
@@ -267,16 +273,34 @@ def main() -> int:
         check("the daily upsert is idempotent", total == 2, f"rows={total}")
 
         uv_summary = build_summary(session, DAY, DAY, frozenset({SITE_UV}))
-        check("summary trend uses the same page_view-only UV",
-              uv_summary["trend"] == [{"day": "2026-12-01", "pv": 2, "uv": 1}],
+        check("summary trend equals the daily row, not raw events",
+              uv_summary["trend"] == [
+                  {"day": "2026-12-01", "pv": daily[SITE_UV].pv, "uv": daily[SITE_UV].uv}
+              ],
               str(uv_summary["trend"]))
         check("summary keeps the two funnels apart",
               uv_summary["funnels"]["visit"][0] == {"step": "1", "count": 1}
               and uv_summary["funnels"]["join"][0] == {"step": "1", "count": 0})
         funnel_summary = build_summary(session, DAY, DAY, frozenset({SITE_FUNNEL}))
-        check("summary funnel counts match the daily aggregate",
-              [item["count"] for item in funnel_summary["funnels"]["join"]] == [1, 1, 1, 1]
-              and [item["count"] for item in funnel_summary["funnels"]["visit"]] == [2, 1, 1])
+        daily_funnel = daily[SITE_FUNNEL]
+        check("summary funnel counts equal the daily row columns",
+              [item["count"] for item in funnel_summary["funnels"]["join"]]
+              == [daily_funnel.join_step_1, daily_funnel.join_step_2,
+                  daily_funnel.join_step_3, daily_funnel.join_submit]
+              and [item["count"] for item in funnel_summary["funnels"]["visit"]]
+              == [daily_funnel.visit_step_1, daily_funnel.visit_step_2, daily_funnel.visit_submit])
+        check("visit funnel is 3 steps and join funnel is 4 steps",
+              [item["step"] for item in funnel_summary["funnels"]["visit"]] == ["1", "2", "submit"]
+              and [item["step"] for item in funnel_summary["funnels"]["join"]]
+              == ["1", "2", "3", "submit"])
+        late = store(
+            session, SITE_FUNNEL, "192.0.2.8", "Browser/L",
+            {"event": "page_view", "path": "/late"},
+        )
+        session.commit()
+        stale_summary = build_summary(session, DAY, DAY, frozenset({SITE_FUNNEL}))
+        check("summary ignores raw events added after the daily aggregate",
+              stale_summary == funnel_summary, str(stale_summary["trend"]))
         empty = build_summary(session, date(2026, 12, 2), date(2026, 12, 3))
         check("empty days are filled with zeros",
               empty["trend"] == [

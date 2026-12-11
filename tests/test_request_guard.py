@@ -14,7 +14,7 @@ from app.services.request_guard import (
     request_origin,
     request_site_id,
 )
-from support import SITE_A, SITE_B
+from support import ORIGIN, SITE_A, SITE_B
 
 UNKNOWN = UUID("99999999-9999-4999-8999-999999999999")
 
@@ -59,17 +59,19 @@ def test_origin_is_reduced_from_header_or_referer():
 
 def test_origin_allowlist_defaults_to_deny():
     settings = Settings(registered_site_ids="", allowed_origins="")
-    assert origin_is_allowed(None, settings) is True
+    assert origin_is_allowed(None, settings) is False
     assert origin_is_allowed("https://site.example.com", settings) is False
     assert origin_is_allowed("https://evil.example.com", get_settings()) is False
     assert origin_is_allowed("https://site.example.com", get_settings()) is True
+    opted_out = Settings(registered_site_ids="", allowed_origins="", allow_missing_origin=True)
+    assert origin_is_allowed(None, opted_out) is True
 
 
 def test_unregistered_site_id_is_rejected_and_not_stored(client, engine):
     before = _count(engine)
     response = client.post(
         "/api/site/collect",
-        headers={"X-Site-Id": str(UNKNOWN)},
+        headers={**ORIGIN, "X-Site-Id": str(UNKNOWN)},
         json={"event": "page_view"},
     )
     assert response.status_code == 400
@@ -80,7 +82,7 @@ def test_malformed_site_id_is_rejected_and_not_stored(client, engine):
     before = _count(engine)
     response = client.post(
         "/api/site/collect",
-        headers={"X-Site-Id": "not-a-uuid"},
+        headers={**ORIGIN, "X-Site-Id": "not-a-uuid"},
         json={"event": "page_view"},
     )
     assert response.status_code == 400
@@ -90,7 +92,7 @@ def test_malformed_site_id_is_rejected_and_not_stored(client, engine):
 def test_registered_site_id_is_stored(client, engine):
     response = client.post(
         "/api/site/collect",
-        headers={"X-Site-Id": str(SITE_B)},
+        headers={**ORIGIN, "X-Site-Id": str(SITE_B)},
         json={"event": "page_view"},
     )
     assert response.status_code == 204
@@ -124,7 +126,15 @@ def test_listed_origin_and_referer_are_accepted(client, engine):
     assert _count(engine) == 2
 
 
-def test_missing_origin_headers_still_collect(client, engine):
+def test_missing_origin_is_rejected_by_default(client, engine):
+    before = _count(engine)
+    response = client.post("/api/site/collect", json={"event": "page_view"})
+    assert response.status_code == 403
+    assert _count(engine) == before
+
+
+def test_missing_origin_can_be_allowed_explicitly(client, engine, monkeypatch):
+    monkeypatch.setattr(get_settings(), "allow_missing_origin", True)
     response = client.post("/api/site/collect", json={"event": "page_view"})
     assert response.status_code == 204
     assert _count(engine) == 1

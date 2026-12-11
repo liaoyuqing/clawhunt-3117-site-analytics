@@ -8,6 +8,7 @@ from app.models import SiteAnalyticsEvent
 
 SITE_A = UUID("11111111-1111-4111-8111-111111111111")
 SITE_B = UUID("22222222-2222-4222-8222-222222222222")
+ORIGIN = {"Origin": "https://site.example.com"}
 USER_HEADERS = {
     "X-User-Id": "user-1",
     "X-Roles": "analytics:read",

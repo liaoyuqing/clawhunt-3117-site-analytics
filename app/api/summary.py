@@ -3,29 +3,35 @@
 S2-IAM integration point: replace get_principal() with token introspection and
 scope resolution.  The stub reads X-User-Id / X-Roles / X-Sites headers.
 
-PV and UV use the same source as the daily aggregate: PV counts page_view rows
-and UV counts the distinct visitors behind those rows.  The visit and join
-funnels count visit_step / join_step rows by step, so they are never mixed into
-the page-view metrics.
+The endpoint reads site_analytics_daily only: the daily aggregate task is the
+single writer of PV, UV and the two funnel step counters.  A missing aggregate
+row therefore shows as zero; run `python -m app.cli aggregate --day ...` first.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import SiteAnalyticsEvent
+from app.models import SiteAnalyticsDaily
 
 router = APIRouter(prefix="/api/site-admin/analytics", tags=["site-admin"])
 
 ALLOWED_ROLES = frozenset({"analytics:read", "admin"})
 VISIT_ORDER = ("1", "2", "submit")
 JOIN_ORDER = ("1", "2", "3", "submit")
+VISIT_COLUMNS = {"1": "visit_step_1", "2": "visit_step_2", "submit": "visit_submit"}
+JOIN_COLUMNS = {
+    "1": "join_step_1",
+    "2": "join_step_2",
+    "3": "join_step_3",
+    "submit": "join_submit",
+}
 
 
 @dataclass(frozen=True)
@@ -62,14 +68,6 @@ def get_principal(
     return Principal(user_id=x_user_id, roles=roles, site_ids=_parse_sites(x_sites))
 
 
-def _day_bucket(session: Session):
-    """UTC day bucket; SQLite has no timezone() so it groups on date() instead."""
-    column = SiteAnalyticsEvent.occurred_at
-    if session.get_bind().dialect.name == "sqlite":
-        return func.date(column).label("day")
-    return cast(func.timezone("UTC", column), Date).label("day")
-
-
 def _as_date(value) -> date:
     if isinstance(value, datetime):
         return value.date()
@@ -78,44 +76,67 @@ def _as_date(value) -> date:
     return date.fromisoformat(str(value)[:10])
 
 
+def _filters(date_from: date, date_to: date, site_ids: frozenset[UUID] | None) -> list:
+    filters = [
+        SiteAnalyticsDaily.day >= date_from,
+        SiteAnalyticsDaily.day <= date_to,
+        SiteAnalyticsDaily.deleted_at.is_(None),
+    ]
+    if site_ids is not None:
+        filters.append(SiteAnalyticsDaily.site_id.in_(site_ids))
+    return filters
+
+
+def _funnel(totals, order: tuple[str, ...], columns: dict[str, str]) -> list[dict]:
+    return [
+        {"step": step, "count": int(getattr(totals, columns[step]))}
+        for step in order
+    ]
+
+
 def build_summary(
     session: Session,
     date_from: date,
     date_to: date,
     site_ids: frozenset[UUID] | None = None,
 ) -> dict:
-    """Trend and funnels for a date range; callable without the HTTP layer."""
-    start = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
-    end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
-    filters = [
-        SiteAnalyticsEvent.occurred_at >= start,
-        SiteAnalyticsEvent.occurred_at < end,
-        SiteAnalyticsEvent.deleted_at.is_(None),
-    ]
-    if site_ids is not None:
-        filters.append(SiteAnalyticsEvent.site_id.in_(site_ids))
-    page_view = SiteAnalyticsEvent.event_name == "page_view"
-    day_col = _day_bucket(session)
+    """Trend and funnels from site_analytics_daily, never from raw events."""
+    filters = _filters(date_from, date_to, site_ids)
     trend_rows = session.execute(
         select(
-            day_col,
-            func.count().filter(page_view).label("pv"),
-            func.count(func.distinct(SiteAnalyticsEvent.visitor_id)).filter(page_view).label("uv"),
+            SiteAnalyticsDaily.day,
+            func.coalesce(func.sum(SiteAnalyticsDaily.pv), 0).label("pv"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.uv), 0).label("uv"),
         )
         .where(*filters)
-        .group_by(day_col)
-        .order_by(day_col)
+        .group_by(SiteAnalyticsDaily.day)
+        .order_by(SiteAnalyticsDaily.day)
     ).all()
-    trend_map = {_as_date(row.day): {"pv": int(row.pv), "uv": int(row.uv)} for row in trend_rows}
+    trend_map = {
+        _as_date(row.day): {"pv": int(row.pv), "uv": int(row.uv)}
+        for row in trend_rows
+    }
     trend = []
     cursor = date_from
     while cursor <= date_to:
         values = trend_map.get(cursor, {"pv": 0, "uv": 0})
         trend.append({"day": cursor.isoformat(), "pv": values["pv"], "uv": values["uv"]})
         cursor += timedelta(days=1)
+
+    totals = session.execute(
+        select(
+            func.coalesce(func.sum(SiteAnalyticsDaily.visit_step_1), 0).label("visit_step_1"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.visit_step_2), 0).label("visit_step_2"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.visit_submit), 0).label("visit_submit"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.join_step_1), 0).label("join_step_1"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.join_step_2), 0).label("join_step_2"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.join_step_3), 0).label("join_step_3"),
+            func.coalesce(func.sum(SiteAnalyticsDaily.join_submit), 0).label("join_submit"),
+        ).where(*filters)
+    ).one()
     funnels = {
-        "visit": _funnel(session, filters, "visit_step", VISIT_ORDER),
-        "join": _funnel(session, filters, "join_step", JOIN_ORDER),
+        "visit": _funnel(totals, VISIT_ORDER, VISIT_COLUMNS),
+        "join": _funnel(totals, JOIN_ORDER, JOIN_COLUMNS),
     }
     return {"trend": trend, "funnels": funnels}
 
@@ -132,13 +153,3 @@ def analytics_summary(
     if (date_to - date_from).days > 366:
         raise HTTPException(status_code=422, detail="range must not exceed 366 days")
     return build_summary(session, date_from, date_to, principal.site_ids)
-
-
-def _funnel(session: Session, filters: list, event_name: str, order: tuple[str, ...]) -> list[dict]:
-    rows = session.execute(
-        select(SiteAnalyticsEvent.step, func.count().label("count"))
-        .where(*filters, SiteAnalyticsEvent.event_name == event_name)
-        .group_by(SiteAnalyticsEvent.step)
-    ).all()
-    counts = {row.step: int(row.count) for row in rows if row.step in order}
-    return [{"step": step, "count": counts.get(step, 0)} for step in order]

@@ -11,6 +11,7 @@ from app.logging_redaction import (
     install_log_redaction,
     redact,
 )
+from support import ORIGIN
 
 CLIENT_IP = "203.0.113.10"
 FORWARDED_IP = "198.51.100.7"
@@ -48,7 +49,7 @@ def test_collect_does_not_store_or_log_the_forwarded_for(client, engine, caplog)
         )
         response = client.post(
             "/api/site/collect",
-            headers={"X-Forwarded-For": CLIENT_IP},
+            headers={**ORIGIN, "X-Forwarded-For": CLIENT_IP},
             json={"event": "page_view"},
         )
     assert response.status_code == 204

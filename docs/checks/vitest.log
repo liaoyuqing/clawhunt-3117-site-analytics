@@ -1,14 +1,14 @@
 
 > site-web@0.1.0 test
-> vitest run --run
+> vitest run
 
 
- RUN  v2.1.9 site-web
+ RUN  v2.1.9 .
 
- ✓ tests/track.test.ts (9 tests) 51ms
+ ✓ tests/track.test.ts (9 tests) 72ms
 
  Test Files  1 passed (1)
       Tests  9 passed (9)
-   Start at  17:59:25
-   Duration  11.04s (transform 53ms, setup 0ms, collect 54ms, tests 51ms, environment 838ms, prepare 141ms)
+   Start at  18:41:31
+   Duration  7.05s (transform 64ms, setup 0ms, collect 69ms, tests 72ms, environment 981ms, prepare 168ms)
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 
@@ -44,6 +45,10 @@ def _ttl_until_next_day(day: date, now: datetime | None = None) -> int:
 class SaltStore:
     """Interface for the per-day salt used by the visitor hash."""
 
+    def server_now(self) -> datetime:
+        """UTC time from the salt backend, never from the local process clock."""
+        raise NotImplementedError
+
     def get_or_create(self, day: date) -> str:
         raise NotImplementedError
 
@@ -55,15 +60,20 @@ class InMemorySaltStore(SaltStore):
     day, a different value for the next UTC date.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
         self._values: dict[date, str] = {}
         self.expires_at: dict[date, datetime] = {}
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def server_now(self) -> datetime:
+        return self._clock()
 
     def get_or_create(self, day: date) -> str:
         if day not in self._values:
             self._values[day] = secrets.token_hex(16)
-            self.expires_at[day] = datetime.now(timezone.utc) + timedelta(
-                seconds=_ttl_until_next_day(day)
+            now = self.server_now()
+            self.expires_at[day] = now + timedelta(
+                seconds=_ttl_until_next_day(day, now=now)
             )
         return self._values[day]
 
@@ -86,13 +96,21 @@ class RedisSaltStore(SaltStore):
     def _key(self, day: date) -> str:
         return f"{self._prefix}{day.isoformat()}"
 
+    def server_now(self) -> datetime:
+        """Redis TIME is the authoritative UTC clock for the salt date."""
+        seconds, microseconds = self._client.time()
+        return datetime.fromtimestamp(int(seconds), tz=timezone.utc).replace(
+            microsecond=int(microseconds)
+        )
+
     def get_or_create(self, day: date) -> str:
         key = self._key(day)
         current = self._client.get(key)
         if current:
             return current.decode() if isinstance(current, bytes) else str(current)
         candidate = secrets.token_hex(16)
-        if self._client.set(key, candidate, nx=True, ex=_ttl_until_next_day(day)):
+        ttl = _ttl_until_next_day(day, now=self.server_now())
+        if self._client.set(key, candidate, nx=True, ex=ttl):
             return candidate
         current = self._client.get(key)
         if not current:

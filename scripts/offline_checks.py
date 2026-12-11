@@ -108,9 +108,9 @@ def main() -> int:
     )
     compact_summary = " ".join(summary.split())
     check(
-        "summary trend UV uses the same page_view filter",
-        "func.count(func.distinct(SiteAnalyticsEvent.visitor_id)).filter(page_view)"
-        in compact_summary,
+        "summary trend UV comes from the daily UV column",
+        "func.sum(SiteAnalyticsDaily.uv)" in compact_summary
+        and "SiteAnalyticsEvent" not in compact_summary,
     )
     check(
         "track honours DNT and GPC before sending",
@@ -121,6 +121,24 @@ def main() -> int:
         "sendBeacon" in track and "'/api/site/collect'" in track and "keepalive" in track,
     )
     check("track never reads or writes a cookie", "document.cookie" not in track)
+    check(
+        "summary reads site_analytics_daily and never raw events",
+        "SiteAnalyticsDaily" in summary
+        and "SiteAnalyticsEvent" not in summary
+        and "func.sum(SiteAnalyticsDaily.pv)" in summary,
+    )
+    check(
+        "collector asks the salt backend for the date, not the local clock",
+        "server_now" in collect
+        and "SELECT now()" in collect
+        and "server_now" in visitor
+        and ".time()" in visitor,
+    )
+    check(
+        "origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit",
+        "allow_missing_origin" in config
+        and "settings.allow_missing_origin" in guard,
+    )
     check(
         "collector refuses unregistered sites and unlisted origins",
         "request_site_id" in collect

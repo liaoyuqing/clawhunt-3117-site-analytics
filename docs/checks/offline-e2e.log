@@ -11,7 +11,7 @@
 [ok] one salt per UTC day, rotation only across the UTC boundary
 [ok] registered site ids are required, the default stays accepted
 [ok] unregistered or malformed site ids are refused before storage
-[ok] origin allowlist accepts registered origins only
+[ok] origin allowlist fails closed on missing headers
 [ok] an empty origin allowlist denies every present origin
 [ok] log records redact client addresses and X-Forwarded-For
 [ok] aggregate_day writes one row per site
@@ -20,10 +20,12 @@
 [ok] visit funnel counts follow the seeded steps
 [ok] join funnel counts follow the seeded steps
 [ok] the daily upsert is idempotent
-[ok] summary trend uses the same page_view-only UV
+[ok] summary trend equals the daily row, not raw events
 [ok] summary keeps the two funnels apart
-[ok] summary funnel counts match the daily aggregate
+[ok] summary funnel counts equal the daily row columns
+[ok] visit funnel is 3 steps and join funnel is 4 steps
+[ok] summary ignores raw events added after the daily aggregate
 [ok] empty days are filled with zeros
 [ok] retention keeps 180 days and rejects a zero window
 [ok] partition bound parsing drives the drop-or-trim decision
-OFFLINE E2E OK (28 checks)
+OFFLINE E2E OK (30 checks)

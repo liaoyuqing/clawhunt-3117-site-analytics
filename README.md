@@ -93,6 +93,7 @@ hard-coded.
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
 | `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; empty denies every presented origin |
+| `ALLOW_MISSING_ORIGIN` | `false` | opt-out for privacy extensions: when true, requests with neither `Origin` nor `Referer` are accepted; the deployment explicitly accepts the residual risk |
 | `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
 | `SALT_KEY_PREFIX` | `analytics:salt:` | Redis key prefix |
 | `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
@@ -147,10 +148,11 @@ in `app/services/events.py`.
   application and uvicorn records before formatting, so an access log cannot leak
   the raw address.  `tests/test_log_redaction.py` asserts this.
 - `X-Site-Id` is checked against `REGISTERED_SITE_IDS` (plus the default site);
-  an unregistered or malformed id gets `400` before any row is built.  When
-  `Origin` or `Referer` is present its origin must be in `ALLOWED_ORIGINS`, else
-  the request gets `403`; requests with neither header are accepted because
-  privacy extensions strip both.  Tests: `tests/test_request_guard.py`.
+  an unregistered or malformed id gets `400` before any row is built.  The origin
+  check fails closed: a present `Origin`/`Referer` must be in `ALLOWED_ORIGINS`
+  (otherwise `403`), and a request with neither header is also rejected unless
+  the deployment sets `ALLOW_MISSING_ORIGIN=true` for privacy extensions.
+  Tests: `tests/test_request_guard.py` covers both the default and the opt-out.
 
 ## Visitor id and daily salt
 
@@ -158,8 +160,13 @@ in `app/services/events.py`.
 
 The salt is a 32-hex random value stored in Redis:
 
-- key: `analytics:salt:{YYYY-MM-DD}` (UTC day);
-- creation: `SET key value NX EX <seconds until next UTC midnight>`;
+- key: `analytics:salt:{YYYY-MM-DD}` (UTC day from the salt backend);
+- clock: `RedisSaltStore.server_now()` uses `Redis TIME`; if that command is
+  unavailable the collector falls back to PostgreSQL `now()`; the local process
+  clock is never used to pick the salt date or TTL, so moving the application
+  clock cannot replay yesterday's salt;
+- creation: `SET key value NX EX <seconds until next UTC midnight, measured from
+  the server time>`;
 - rotation: a new key and value every day at 00:00 UTC, and the previous key
   expires at the next UTC midnight; the hash therefore cannot be linked across
   days.  If a salt were leaked it would expose only same-day linkability for
@@ -191,8 +198,10 @@ it idempotently; schedule it after UTC midnight.
 | `join_step_*`, `join_submit` | `join_step` rows | grouped by `step`, independent of the visit funnel |
 
 PV and UV share one source, so a day cannot report more unique visitors than
-page views.  `app/tasks/aggregate_daily.py::daily_metrics` and the summary query
-in `app/api/summary.py` apply the same `page_view` filter.
+page views.  `app/tasks/aggregate_daily.py::daily_metrics` writes the daily row;
+`app/api/summary.py` reads that row only.  The summary never scans raw events,
+so run `python -m app.cli aggregate --day YYYY-MM-DD` before querying; a missing
+row is reported as zero until the aggregate runs.
 
 Raw events are kept for 180 days.  `python -m app.cli purge --retention-days 180`
 drops a monthly partition when its whole range is older than the cutoff, and
@@ -232,8 +241,9 @@ input returns `422`; a missing user `401`; a missing role or site scope `403`.
 ```
 
 Empty days are included with zeros so a chart has a regular x-axis.  The query
-reads events directly (not the daily table), so the endpoint is correct even
-before the first aggregate run.
+reads `site_analytics_daily` only (trend and both funnels), so it is consistent
+with the aggregate by construction.  A day without an aggregate row is zero;
+the scheduler must run `python -m app.cli aggregate --day YYYY-MM-DD` first.
 
 ## S2-IAM integration point
 
@@ -246,21 +256,23 @@ rejected rather than treated as global access.
 
 ## Tests and evidence
 
-- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 44 tests
+- `pytest` needs a real PostgreSQL 16 database (`TEST_DATABASE_URL`); 49 tests
   run Alembic on a clean schema, assert the exact `site_analytics_event` column set,
-  the partition key, the whitelist drop path, the salt rotation, the aggregate
-  upsert, the partition purge and the seeded summary funnel counts.
+  the partition key, the whitelist drop path, the server-clock salt rotation, the
+  aggregate upsert, the partition purge, the seeded summary funnel counts and the
+  summary/daily-row equality.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under DNT and GPC, zero calls for non-whitelisted events,
   the exact beacon payload, and that no cookie is written.
 - `python scripts/offline_checks.py` does not connect to PostgreSQL or the
   network; it checks the migration SQL, model columns, whitelist, routes, salt
-  code and the TypeScript privacy branches, then prints
-  `OFFLINE CHECKS OK (N checks)`.
-- `python scripts/offline_e2e.py` (28 checks) builds the schema with `Base.metadata.create_all`
+  code, daily-only summary and the TypeScript privacy branches, then prints
+  `OFFLINE CHECKS OK (23 checks)`.
+- `python scripts/offline_e2e.py` (30 checks) builds the schema with `Base.metadata.create_all`
   on in-memory SQLite, feeds events through the real collector and aggregate
   code, and asserts the whitelist drop, the `form_error` field-name-only rule,
-  the PV/UV source, both funnels, the visitor hash and the 17-column set.
+  the PV/UV source, both funnels, the daily-row equality, the server-clock salt,
+  the 17-column set and the fail-closed origin guard.
 - Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log`,
   `docs/checks/offline-checks.log`, `docs/checks/offline-e2e.log`,
   `docs/checks/log-redaction.log`, `docs/checks/alembic.log`,

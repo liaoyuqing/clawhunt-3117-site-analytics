@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from support import ORIGIN
+
 
 
 def _count(engine) -> int:
@@ -30,6 +32,7 @@ def test_whitelisted_event_is_stored_and_sanitised(client, engine):
             "utm": {"source": "news", "bogus": "drop-me"},
             "device": "mobile",
         },
+        headers=ORIGIN,
     )
     assert response.status_code == 204
     row = _row(engine)
@@ -48,7 +51,7 @@ def test_non_whitelisted_event_is_not_stored(client, engine):
         {"event": "visit_step", "props": {"step": "9"}},
         {"event": "join_step", "props": {"step": "4"}},
     ):
-        response = client.post("/api/site/collect", json=payload)
+        response = client.post("/api/site/collect", json=payload, headers=ORIGIN)
         assert response.status_code == 204
     assert _count(engine) == before
 
@@ -60,6 +63,7 @@ def test_form_error_keeps_field_name_and_drops_value(client, engine):
             "event": "form_error",
             "props": {"field": "phone", "value": "13800000000", "note": "raw text"},
         },
+        headers=ORIGIN,
     )
     assert response.status_code == 204
     row = _row(engine)
@@ -74,6 +78,7 @@ def test_form_error_with_unknown_field_is_dropped(client, engine):
     response = client.post(
         "/api/site/collect",
         json={"event": "form_error", "props": {"field": "not-a-form-field", "value": "x"}},
+        headers=ORIGIN,
     )
     assert response.status_code == 204
     assert _count(engine) == before
@@ -83,7 +88,7 @@ def test_sec_gpc_header_discards_without_storing(client, engine):
     before = _count(engine)
     response = client.post(
         "/api/site/collect",
-        headers={"Sec-GPC": "1"},
+        headers={**ORIGIN, "Sec-GPC": "1"},
         json={"event": "page_view"},
     )
     assert response.status_code == 204
@@ -94,7 +99,7 @@ def test_dnt_header_discards_without_storing(client, engine):
     before = _count(engine)
     response = client.post(
         "/api/site/collect",
-        headers={"DNT": "1"},
+        headers={**ORIGIN, "DNT": "1"},
         json={"event": "page_view"},
     )
     assert response.status_code == 204
@@ -103,14 +108,14 @@ def test_dnt_header_discards_without_storing(client, engine):
 
 def test_batch_is_capped_at_twenty(client, engine):
     payload = [{"event": "page_view"} for _ in range(25)]
-    response = client.post("/api/site/collect", json=payload)
+    response = client.post("/api/site/collect", json=payload, headers=ORIGIN)
     assert response.status_code == 204
     assert _count(engine) == 20
 
 
 def test_same_visitor_hash_within_one_day(client, engine):
-    client.post("/api/site/collect", json={"event": "page_view"})
-    client.post("/api/site/collect", json={"event": "page_view"})
+    client.post("/api/site/collect", json={"event": "page_view"}, headers=ORIGIN)
+    client.post("/api/site/collect", json={"event": "page_view"}, headers=ORIGIN)
     with engine.connect() as conn:
         visitors = conn.execute(
             text("SELECT DISTINCT visitor_id FROM site_analytics_event")

@@ -5,10 +5,11 @@ whether a request may write rows:
 
 * the site id (explicit ``X-Site-Id`` or the default) must be registered in
   the deployment configuration;
-* when the browser sends ``Origin`` or ``Referer``, its origin must appear in
-  the configured allowlist.  Requests that carry neither header are accepted,
-  because privacy extensions and strict referrer policies strip both; they
-  still need a registered site id.
+* an origin taken from ``Origin`` or ``Referer`` must appear in the
+  configured allowlist.  A request with neither header is rejected by default
+  (fail closed); a deployment that accepts privacy extensions and strict
+  referrer policies can set ``ALLOW_MISSING_ORIGIN=true`` explicitly.  A
+  request without an origin still needs a registered site id.
 
 Neither check reads the client address or the user agent, so the visitor
 hash keeps its existing semantics.
@@ -76,7 +77,7 @@ def origin_allowlist(settings: Settings) -> frozenset[str]:
     )
 
 def origin_is_allowed(origin: str | None, settings: Settings) -> bool:
-    """Missing header is allowed; any present origin must be registered."""
+    """Fail closed on missing headers unless the deployment opts out."""
     if origin is None:
-        return True
+        return settings.allow_missing_origin
     return origin in origin_allowlist(settings)

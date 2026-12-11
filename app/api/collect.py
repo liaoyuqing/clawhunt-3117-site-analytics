@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -25,6 +26,15 @@ router = APIRouter(prefix="/api/site", tags=["collect"])
 
 def _privacy_signal(headers) -> bool:
     return headers.get("sec-gpc") == "1" or headers.get("dnt") == "1"
+
+
+def _server_now(salt_store: SaltStore, session: Session) -> datetime:
+    """Server-side UTC clock; Redis TIME first, database now() as fallback."""
+    try:
+        return salt_store.server_now()
+    except Exception:
+        logger.warning("salt backend clock unavailable; using database now()")
+        return session.execute(text("SELECT now()")).scalar_one()
 
 
 @router.post("/collect", status_code=204)
@@ -54,7 +64,7 @@ def collect_events(
         return Response(status_code=403)
     items = payload if isinstance(payload, list) else [payload]
     limited = items[: settings.collect_max_batch]
-    now = datetime.now(timezone.utc)
+    now = _server_now(salt_store, session)
     salt = salt_store.get_or_create(now.date())
     ip_value = request.client.host if request.client else ""
     ua_value = request.headers.get("user-agent", "")

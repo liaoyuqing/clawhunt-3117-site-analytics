@@ -10,12 +10,15 @@
 [ok] purge drops whole partitions before deleting rows
 [ok] CLI exposes aggregate and purge commands
 [ok] daily UV counts distinct page_view visitors only
-[ok] summary trend UV uses the same page_view filter
+[ok] summary trend UV comes from the daily UV column
 [ok] track honours DNT and GPC before sending
 [ok] track uses sendBeacon with a fetch keepalive fallback
 [ok] track never reads or writes a cookie
+[ok] summary reads site_analytics_daily and never raw events
+[ok] collector asks the salt backend for the date, not the local clock
+[ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
 [ok] collector refuses unregistered sites and unlisted origins
 [ok] site registry and origin allowlist are configuration, not constants
 [ok] startup installs log redaction for client addresses
 [ok] no third-party analytics SDK is referenced
-OFFLINE CHECKS OK (20 checks)
+OFFLINE CHECKS OK (23 checks)
