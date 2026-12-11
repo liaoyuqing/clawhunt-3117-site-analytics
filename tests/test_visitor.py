@@ -1,16 +1,53 @@
-"""Anonymous visitor hash and stateless daily salt derivation."""
+"""Anonymous visitor hash and the Redis-backed daily salt."""
 from __future__ import annotations
 
 import hashlib
 import hmac
 import inspect
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 import app.services.visitor as visitor_module
-from app.config import ConfigError, Settings
-from app.services.visitor import daily_salt, mask, visitor_id
+from app.services.visitor import (
+    InMemorySaltStore,
+    RedisSaltStore,
+    SALT_KEY_PREFIX,
+    SaltStoreError,
+    mask,
+    visitor_id,
+)
+
+DAY = date(2026, 12, 1)
+
+
+class FakeRedis:
+    def __init__(self, now: datetime):
+        self.now = now
+        self.values: dict[str, str] = {}
+        self.set_calls: list[dict] = []
+
+    def time(self):
+        return int(self.now.timestamp()), self.now.microsecond
+
+    def get(self, key: str):
+        return self.values.get(key)
+
+    def set(self, key: str, value: str, nx: bool = False, ex: int | None = None):
+        self.set_calls.append({"key": key, "value": value, "nx": nx, "ex": ex})
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+
+class DownRedis:
+    def get(self, key: str):
+        raise RedisConnectionError("redis down")
+
+    def set(self, key: str, value: str, nx: bool = False, ex: int | None = None):
+        raise RedisConnectionError("redis down")
 
 
 def test_visitor_id_is_stable_and_salt_dependent():
@@ -25,45 +62,58 @@ def test_visitor_id_is_hmac_sha256_keyed_by_the_daily_salt():
     expected = hmac.new(
         b"salt-a", b"192.0.2.10|ExampleBrowser/1.0", hashlib.sha256
     ).hexdigest()[:32]
-    value = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
-    assert value == expected
-    assert "192.0.2.10" not in value and "ExampleBrowser" not in value
+    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == expected
 
 
-def test_daily_salt_is_deterministic_for_one_utc_day():
-    secret = "root-secret-for-tests"
-    expected = hmac.new(
-        secret.encode("utf-8"), b"salt:2026-12-01", hashlib.sha256
-    ).hexdigest()[:32]
-    assert daily_salt(date(2026, 12, 1), secret) == expected
-    assert daily_salt(date(2026, 12, 1), secret) == expected
-    assert len(expected) == 32
+def test_in_memory_store_reuses_one_salt_per_utc_day():
+    store = InMemorySaltStore()
+    first = store.get_or_create(DAY)
+    assert first == store.get_or_create(DAY)
+    assert first != store.get_or_create(date(2026, 12, 2))
+    assert len(bytes.fromhex(first)) == 32
 
 
-def test_daily_salt_rotates_across_utc_days_and_root_secrets():
-    day = date(2026, 12, 1)
-    first = daily_salt(day, "root-a")
-    assert daily_salt(date(2026, 12, 2), "root-a") != first
-    assert daily_salt(day, "root-b") != first
-    assert daily_salt(day, "root-a") == first
+def test_redis_store_writes_a_random_32_byte_salt_with_midnight_ttl():
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    redis = FakeRedis(now)
+    store = RedisSaltStore(redis)
+    salt = store.get_or_create(DAY)
+    key = SALT_KEY_PREFIX + DAY.isoformat()
+    assert redis.values[key] == salt
+    assert len(salt) == 64 and len(bytes.fromhex(salt)) == 32
+    assert redis.set_calls[0]["nx"] is True
+    assert redis.set_calls[0]["ex"] == 43200
+    assert store.get_or_create(DAY) == salt
+    assert len(redis.set_calls) == 1
 
 
-def test_missing_or_blank_root_secret_raises_config_error():
-    for value in ("", "   "):
-        with pytest.raises(ConfigError, match="VISITOR_SALT_SECRET"):
-            daily_salt(date(2026, 12, 1), value)
+def test_redis_ttl_is_at_least_one_second_at_the_utc_boundary():
+    now = datetime(2026, 12, 1, 23, 59, 59, 500000, tzinfo=timezone.utc)
+    redis = FakeRedis(now)
+    RedisSaltStore(redis).get_or_create(DAY)
+    assert redis.set_calls[0]["ex"] == 1
 
 
-def test_settings_refuse_a_missing_root_secret_at_startup():
-    with pytest.raises(ConfigError, match="VISITOR_SALT_SECRET"):
-        Settings(visitor_salt_secret="").require_visitor_salt_secret()
+def test_redis_store_reuses_an_existing_salt_without_writing():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    redis.values[SALT_KEY_PREFIX + DAY.isoformat()] = "already-stored"
+    assert RedisSaltStore(redis).get_or_create(DAY) == "already-stored"
+    assert redis.set_calls == []
 
 
-def test_daily_salt_has_no_redis_or_process_clock_dependency():
+def test_redis_unavailable_raises_instead_of_switching_salt():
+    with pytest.raises(SaltStoreError, match="Redis salt store unavailable"):
+        RedisSaltStore(DownRedis()).get_or_create(DAY)
+
+
+def test_salt_is_runtime_redis_data_never_an_env_secret():
     source = inspect.getsource(visitor_module)
-    assert "RedisSaltStore" not in source and "from redis" not in source
-    assert "server_now" not in source and "secrets.token_hex" not in source
-    assert daily_salt(date(2026, 12, 1), "offline-secret")
+    assert "VISITOR_SALT_SECRET" not in source
+    assert "daily_salt" not in source
+    assert "visitor:salt:" in source
+    assert "secrets.token_hex(SALT_BYTES)" in source
+    assert "nx=True" in source and "ex=ttl" in source
+    assert "SaltStoreError" in source
 
 
 def test_mask_hides_the_raw_value():

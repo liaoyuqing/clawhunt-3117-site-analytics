@@ -1,0 +1,10 @@
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20261211_0001, site analytics event (monthly partitions) and daily aggregate
+...PURGE_EXPIRED_PARTITION=site_analytics_event_202505
+PURGE_DROPPED=site_analytics_event_202505
+PURGE_RECENT_ROWS=1
+PURGE_SECOND_DELETED=0
+PURGE_IDEMPOTENT=yes
+.
+4 passed in 4.95s

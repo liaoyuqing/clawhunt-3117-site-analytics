@@ -19,7 +19,12 @@ from app.services.request_guard import (
     request_origin,
     request_site_id,
 )
-from app.services.visitor import daily_salt, visitor_id
+from app.services.visitor import (
+    SaltStore,
+    SaltStoreError,
+    get_salt_store,
+    visitor_id,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site", tags=["collect"])
@@ -35,6 +40,7 @@ def collect_events(
     request: Request,
     payload: dict | list[dict] = Body(...),
     session: Session = Depends(get_session),
+    salt_store: SaltStore = Depends(get_salt_store),
     x_site_id: str | None = Header(default=None, alias="X-Site-Id"),
 ) -> Response:
     """Store whitelisted browser events; 204 for drops, 400/403 for guards."""
@@ -59,7 +65,12 @@ def collect_events(
     items = payload if isinstance(payload, list) else [payload]
     limited = items[: settings.collect_max_batch]
     now = _server_now(session)
-    salt = daily_salt(now.date())
+    try:
+        salt = salt_store.get_or_create(now.date())
+    except SaltStoreError:
+        # Fail closed: never derive or reuse a fallback salt when Redis is down.
+        logger.warning("collect could not obtain the daily salt from Redis")
+        return Response(status_code=503, headers={"Retry-After": "1"})
     ip_value = request.client.host if request.client else ""
     ua_value = request.headers.get("user-agent", "")
     # X-Forwarded-For is deliberately ignored: the visitor hash uses only the

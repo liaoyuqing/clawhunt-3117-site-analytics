@@ -1,53 +1,29 @@
 [ok] migration declares PARTITION BY RANGE (occurred_at)
-
 [ok] migration creates site_analytics_daily with its unique key
-
 [ok] migration defines the monthly partition helper
-
 [ok] ORM columns contain no raw IP or user-agent field
-
 [ok] event whitelist and step whitelists are declared
-
 [ok] form_error keeps only an allowlisted field name
-
 [ok] collect route enforces DNT and Sec-GPC server-side
-
 [ok] summary route requires analytics:read and a site scope
-
-[ok] daily salt is derived from the env root secret with HMAC-SHA256
-
+[ok] daily salt is per-day runtime data stored in Redis
 [ok] visitor id is HMAC-SHA256 keyed by the daily salt
-
 [ok] log redaction also covers exception tracebacks
-
 [ok] purge drops whole partitions before deleting rows
-
 [ok] CLI exposes aggregate and purge commands
-
 [ok] daily UV counts distinct page_view visitors only
-
 [ok] summary trend UV comes from the daily UV column
-
 [ok] track honours DNT and GPC before sending
-
 [ok] track uses sendBeacon with a fetch keepalive fallback
-
 [ok] track never reads or writes a cookie
-
 [ok] summary reads site_analytics_daily and never raw events
-
-[ok] collector uses the PostgreSQL clock and the stateless daily salt
-
+[ok] collector reads the Redis daily salt and fails closed on outage
 [ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
-
 [ok] collector refuses unregistered sites and unlisted origins
-
 [ok] site registry and origin allowlist are configuration, not constants
-
 [ok] startup installs log redaction for client addresses
-
 [ok] no third-party analytics SDK is referenced
-
-[ok] no Redis dependency remains
-
-OFFLINE CHECKS OK (26 checks)
+[ok] Redis dependency and env URL are declared
+[ok] offline_e2e imports the purge task and visitor store
+[ok] real PG purge test drops an expired partition and reruns idempotently
+OFFLINE CHECKS OK (28 checks)

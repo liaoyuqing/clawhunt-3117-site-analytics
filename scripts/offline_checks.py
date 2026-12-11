@@ -48,6 +48,8 @@ def main() -> int:
     redaction = read("app/logging_redaction.py")
     privacy = read("app/services/privacy.py")
     entry = read("app/main.py")
+    e2e = read("scripts/offline_e2e.py")
+    purge_test = read("tests/test_purge.py")
 
     check(
         "migration declares PARTITION BY RANGE (occurred_at)",
@@ -93,13 +95,14 @@ def main() -> int:
         '"/summary"' in summary and "analytics:read" in summary and "X-Sites" in summary,
     )
     check(
-        "daily salt is derived from the env root secret with HMAC-SHA256",
-        "VISITOR_SALT_SECRET" in config
-        and "visitor_salt_secret" in config
-        and "hmac.new" in visitor
-        and '"salt:"' in visitor
-        and "lru_cache" in visitor
-        and "ConfigError" in visitor,
+        "daily salt is per-day runtime data stored in Redis",
+        "visitor:salt:" in visitor
+        and "secrets.token_hex(SALT_BYTES)" in visitor
+        and "nx=True" in visitor
+        and "ex=ttl" in visitor
+        and "SaltStoreError" in visitor
+        and "VISITOR_SALT_SECRET" not in visitor
+        and "daily_salt" not in visitor,
     )
     check(
         "visitor id is HMAC-SHA256 keyed by the daily salt",
@@ -149,11 +152,11 @@ def main() -> int:
         and "func.sum(SiteAnalyticsDaily.pv)" in summary,
     )
     check(
-        "collector uses the PostgreSQL clock and the stateless daily salt",
+        "collector reads the Redis daily salt and fails closed on outage",
         "SELECT now()" in collect
-        and "daily_salt" in collect
-        and "get_salt_store" not in collect
-        and "RedisSaltStore" not in visitor,
+        and "salt_store.get_or_create(now.date())" in collect
+        and "SaltStoreError" in collect
+        and "status_code=503" in collect,
     )
     check(
         "origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit",
@@ -197,8 +200,20 @@ def main() -> int:
     check("no third-party analytics SDK is referenced", hits == [], ", ".join(hits))
     requirements = read("requirements.txt")
     check(
-        "no Redis dependency remains",
-        "redis" not in requirements.lower() and "RedisSaltStore" not in visitor,
+        "Redis dependency and env URL are declared",
+        "redis==" in requirements.lower()
+        and "redis_url" in config
+        and "VISITOR_SALT_SECRET" not in config,
+    )
+    check(
+        "offline_e2e imports the purge task and visitor store",
+        "app.tasks.purge_old_events" in e2e
+        and "app.services.visitor" in e2e,
+    )
+    check(
+        "real PG purge test drops an expired partition and reruns idempotently",
+        "site_analytics_event_202505" in purge_test
+        and "PURGE_IDEMPOTENT" in purge_test,
     )
 
     for name, ok, detail in RESULTS:
