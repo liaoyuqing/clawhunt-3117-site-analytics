@@ -1,3 +1,4 @@
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 20261212_0002 -> 20261211_0001, Retention audit table, independent of the 180-day event retention
 INFO  [alembic.runtime.migration] Running downgrade 20261211_0001 -> , site analytics event (monthly partitions) and daily aggregate

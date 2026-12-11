@@ -51,6 +51,23 @@ def test_pg_parent_is_partitioned_and_monthly_partitions_match_names(engine):
     assert all(PARTITION_NAME.match(name) for name in partitions), partitions
 
 
+def test_pg_purge_audit_table_has_the_expected_columns(engine):
+    with engine.connect() as conn:
+        columns = conn.execute(text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'site_analytics_purge_audit' "
+            "ORDER BY ordinal_position"
+        )).scalars().all()
+        kind = conn.execute(text(
+            "SELECT relkind FROM pg_class WHERE relname = 'site_analytics_purge_audit'"
+        )).scalar_one()
+    assert columns == [
+        "id", "partition_name", "rows_in_partition", "mode", "dry_run",
+        "executed_at", "executed_by",
+    ]
+    assert kind == "r"
+
+
 def test_pg_rejects_an_insert_with_an_ip_column(engine):
     with pytest.raises(DBAPIError, match="ip"):
         with engine.connect() as conn:
@@ -61,4 +78,3 @@ def test_pg_rejects_an_insert_with_an_ip_column(engine):
                 "'11111111-1111-4111-8111-111111111111', 'page_view', "
                 "repeat('a', 32), '2026-12-01T00:00:00Z', 'not-an-ip')"
             ))
-

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import logging
 import os
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
@@ -16,6 +18,9 @@ from app.services.visitor import (
     SALT_KEY_PREFIX,
     SaltCipher,
     SaltStoreError,
+    reset_salt_regenerated_total,
+    salt_regenerated_total,
+    visitor_id,
 )
 
 DAY = date(2026, 12, 1)
@@ -101,6 +106,18 @@ def test_current_key_encrypts_and_key_id_is_the_key_hash_prefix():
     assert cipher.decrypt(token) == "daily-salt"
 
 
+def test_envelope_key_is_not_the_hmac_key():
+    key = b"\x11" * 32
+    cipher = SaltCipher.from_single_key(key)
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    salt = RedisSaltStore(redis, cipher).get_or_create(DAY)
+    assert bytes.fromhex(salt) != key
+    assert len(bytes.fromhex(salt)) == 32
+    same = visitor_id("192.0.2.10", "Example/1.0", salt)
+    assert visitor_id("192.0.2.10", "Example/1.0", salt) == same
+    assert visitor_id("192.0.2.10", "Example/1.0", salt + "x") != same
+
+
 def test_previous_key_reads_and_is_rewrapped_with_the_current_key():
     redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
     old_key = b"\x11" * 32
@@ -174,3 +191,35 @@ def test_override_mode_still_stores_ciphertext_only():
     assert raw != salt
     assert salt not in raw
     assert cipher.decrypt(raw) == salt
+
+
+def test_salt_regenerated_when_redis_lost():
+    reset_salt_regenerated_total()
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    cipher = SaltCipher.from_single_key(b"\x11" * 32)
+    store = RedisSaltStore(redis, cipher)
+    session = FakeSession()
+    stream = io.StringIO()
+    visitor_logger = logging.getLogger("app.services.visitor")
+    handler = logging.StreamHandler(stream)
+    old_level = visitor_logger.level
+    visitor_logger.addHandler(handler)
+    visitor_logger.setLevel(logging.WARNING)
+    try:
+        response = collect_events(
+            FakeRequest(),
+            {"event": "page_view", "path": "/"},
+            session=session,
+            salt_store=store,
+            x_site_id=None,
+        )
+    finally:
+        visitor_logger.removeHandler(handler)
+        visitor_logger.setLevel(old_level)
+    assert response.status_code == 204
+    assert len(session.added) == 1
+    assert salt_regenerated_total() == 1
+    logged = stream.getvalue()
+    assert "daily salt was absent" in logged
+    assert "192.0.2.10" not in logged
+    assert "Example/1.0" not in logged

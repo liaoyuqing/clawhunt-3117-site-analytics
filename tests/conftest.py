@@ -70,7 +70,12 @@ def migrated(engine):
 
 def _truncate(engine) -> None:
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE site_analytics_event, site_analytics_daily"))
+        conn.execute(
+            text(
+                "TRUNCATE TABLE site_analytics_event, site_analytics_daily, "
+                "site_analytics_purge_audit"
+            )
+        )
 
 
 @pytest.fixture

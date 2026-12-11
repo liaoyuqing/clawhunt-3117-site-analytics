@@ -66,7 +66,7 @@ def test_non_whitelisted_event_is_not_stored(client, engine):
         {"event": "join_step", "props": {"step": "4"}},
     ):
         response = client.post("/api/site/collect", json=payload, headers=ORIGIN)
-        assert response.status_code == 204
+        assert response.status_code == 400
     assert _count(engine) == before
 
 
@@ -94,7 +94,7 @@ def test_form_error_with_unknown_field_is_dropped(client, engine):
         json={"event": "form_error", "props": {"field": "not-a-form-field", "value": "x"}},
         headers=ORIGIN,
     )
-    assert response.status_code == 204
+    assert response.status_code == 400
     assert _count(engine) == before
 
 

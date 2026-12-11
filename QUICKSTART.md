@@ -20,6 +20,9 @@ deliberately separate from `DATABASE_URL`, so a database credential leak does
 not expose the Redis envelope. Missing or malformed keys abort startup with an
 actionable message; generate the value once with
 `python scripts/gen_salt_key.py --dotenv` and keep it outside the repository.
+The HMAC key for visitor ids is the random daily salt itself, not this envelope
+key; a Redis flush regenerates only that day's salt and increments
+`salt_regenerated_total`, with no cross-day linkage.
 
 Rotation contract: set the new `SALT_AT_REST_KEY` and the old one as
 `SALT_AT_REST_KEY_PREVIOUS`. Reads try the current key first, then the previous
@@ -37,9 +40,9 @@ application validates it at startup):
 ```bash
 SALT_AT_REST_KEY=<generated key> python scripts/verify_offline.py
 # OFFLINE VERIFY MODE=sqlite
-# OFFLINE CHECKS OK (39 checks)
+# OFFLINE CHECKS OK (41 checks)
 # OFFLINE E2E OK (43 checks)
-# OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)
+# OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)
 cd site-web && npm test
 ```
 

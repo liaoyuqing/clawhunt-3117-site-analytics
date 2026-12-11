@@ -28,6 +28,16 @@ def test_purge_drops_whole_partition_older_than_cutoff(db_session, engine):
     db_session.commit()
     result = purge_old_events(db_session, retention_days=180, now=NOW)
     assert "site_analytics_event_202501" in result["dropped"]
+    audit = db_session.execute(
+        text(
+            "SELECT mode, rows_in_partition, dry_run, executed_by "
+            "FROM site_analytics_purge_audit WHERE partition_name = "
+            "'site_analytics_event_202501'"
+        )
+    ).one()
+    assert (audit.mode, audit.rows_in_partition, audit.dry_run, audit.executed_by) == (
+        "drop", 1, False, "purge_old_events"
+    )
     with engine.connect() as conn:
         exists = conn.execute(
             text("SELECT to_regclass('site_analytics_event_202501')")
@@ -59,6 +69,12 @@ def test_real_purge_drops_expired_and_keeps_recent_then_is_idempotent(db_session
     first = purge_old_events(db_session, retention_days=180, now=NOW)
     assert "site_analytics_event_202505" in first["dropped"]
     assert "site_analytics_event_202607" not in first["dropped"]
+    audits = db_session.execute(
+        text("SELECT mode, partition_name FROM site_analytics_purge_audit ORDER BY executed_at")
+    ).all()
+    assert [(row.mode, row.partition_name) for row in audits] == [
+        ("drop", "site_analytics_event_202505")
+    ]
     with engine.connect() as conn:
         recent = conn.execute(
             text("SELECT count(*) FROM site_analytics_event WHERE occurred_at >= '2026-07-01'")
@@ -72,6 +88,9 @@ def test_real_purge_drops_expired_and_keeps_recent_then_is_idempotent(db_session
     second = purge_old_events(db_session, retention_days=180, now=NOW)
     assert second["dropped"] == []
     assert second["deleted_rows"] == 0
+    assert db_session.execute(
+        text("SELECT count(*) FROM site_analytics_purge_audit")
+    ).scalar_one() == 1
     with engine.connect() as conn:
         still_recent = conn.execute(
             text("SELECT count(*) FROM site_analytics_event WHERE occurred_at >= '2026-07-01'")
@@ -82,4 +101,5 @@ def test_real_purge_drops_expired_and_keeps_recent_then_is_idempotent(db_session
     print("PURGE_DROPPED=" + ",".join(first["dropped"]))
     print(f"PURGE_RECENT_ROWS={recent}")
     print(f"PURGE_SECOND_DELETED={second['deleted_rows']}")
+    print("PURGE_AUDIT_ROWS=" + str(db_session.execute(text("SELECT count(*) FROM site_analytics_purge_audit")).scalar_one()))
     print("PURGE_IDEMPOTENT=yes")

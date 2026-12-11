@@ -9,6 +9,15 @@ an AES-256-GCM envelope:
 v1:<key-id>:base64(nonce || AES-256-GCM(plaintext salt, key))
 ```
 
+There are two distinct keys in this design:
+
+- `SALT_AT_REST_KEY` is the AES-256-GCM **envelope key**.  It protects the salt
+  while it sits in Redis and is used only by `SaltCipher`.
+- the **HMAC key** for `visitor_id` is the independently generated 32-byte
+  random daily salt.  It is not the AES key, is not derived from it, and is
+  never stored outside the envelope.  `test_envelope_key_is_not_the_hmac_key`
+  asserts the two byte strings differ.
+
 `key-id` is `sha256(key)[:8]` (8 lowercase hex characters).  The id is not
 secret and only selects the key.  Unknown ids, bad tags, legacy envelopes
 without an id and malformed payloads are never treated as plaintext.
@@ -61,6 +70,16 @@ It never falls back to plaintext and never keeps using the old salt.  The next
 request reads the new ciphertext.  Only same-day visitor continuity is lost;
 the previous day already used a different random salt, so there is no cross-day
 linkage.
+
+### Redis flush or missing day key
+
+If the current day's key is absent (for example after `FLUSHDB`) the store cannot
+reuse anything.  It generates a fresh random salt, writes only its ciphertext,
+increments the process-local `salt_regenerated_total` counter and logs a WARN
+line containing the UTC date and no IP/UA.  The request continues normally.  The
+first request of a new UTC day takes the same creation path; the counter is a
+diagnostic, not an error counter.  Cross-day linkage is still impossible because
+the previous day's random salt is unrelated.
 
 ### Removing the key entirely
 

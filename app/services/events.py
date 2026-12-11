@@ -12,9 +12,11 @@ from uuid import UUID
 
 from app.models import SiteAnalyticsEvent
 
-ALLOWED_EVENTS = frozenset(
+TRACK_EVENTS = frozenset(
     {"page_view", "cta_click", "visit_step", "join_step", "form_error"}
 )
+# Backwards-compatible alias used by the older collector tests and docs.
+ALLOWED_EVENTS = TRACK_EVENTS
 VISIT_STEPS = frozenset({"1", "2", "submit"})
 JOIN_STEPS = frozenset({"1", "2", "3", "submit"})
 FORM_FIELDS = frozenset(
@@ -134,19 +136,18 @@ def clean_props(event_name: str, props: object) -> dict[str, str]:
     return {}
 
 
-def normalize_event(
-    payload: dict,
-    *,
-    site_id: UUID,
-    org_id: UUID | None,
-    visitor: str,
-    occurred_at: datetime,
-    allowed_domains: frozenset[str] | None = None,
-    dropped: dict[str, int] | None = None,
-) -> SiteAnalyticsEvent | None:
-    """Build an ORM row, or return None when the event is not acceptable."""
+def validate_whitelisted_event(payload: object) -> tuple[str, str | None, str | None, dict] | None:
+    """Pure whitelist/props check, independent of origin and referrer.
+
+    The collector runs this before its CSRF origin guard, so whether an event
+    is acceptable depends only on the event name and its small props table; a
+    non-whitelisted event is rejected even when the origin is valid.  Returns
+    ``(name, step, field_name, props)`` or ``None`` when the event is invalid.
+    """
+    if not isinstance(payload, dict):
+        return None
     name = truncate(payload.get("event"), 64)
-    if name not in ALLOWED_EVENTS:
+    if name not in TRACK_EVENTS:
         return None
     raw_props = payload.get("props")
     props = raw_props if isinstance(raw_props, dict) else {}
@@ -164,7 +165,25 @@ def normalize_event(
         field_name = truncate(props.get("field"), 32).lower()
         if field_name not in FORM_FIELDS:
             return None
-        props = {}  # field values are never stored
+        props = {}
+    return name, step, field_name, clean_props(name, props)
+
+
+def normalize_event(
+    payload: dict,
+    *,
+    site_id: UUID,
+    org_id: UUID | None,
+    visitor: str,
+    occurred_at: datetime,
+    allowed_domains: frozenset[str] | None = None,
+    dropped: dict[str, int] | None = None,
+) -> SiteAnalyticsEvent | None:
+    """Build an ORM row, or return None when the event is not acceptable."""
+    shape = validate_whitelisted_event(payload)
+    if shape is None:
+        return None
+    name, step, field_name, props = shape
     domain = referrer_domain(payload.get("referrer"), allowed_domains)
     if domain is None and payload.get("referrer") and dropped is not None:
         dropped["referrer"] = dropped.get("referrer", 0) + 1

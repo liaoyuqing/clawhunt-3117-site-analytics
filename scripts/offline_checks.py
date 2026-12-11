@@ -48,6 +48,7 @@ def main() -> int:
     from app.tasks.purge_old_events import plan_partitions
 
     migration = read("alembic/versions/20261211_0001_site_analytics.py")
+    audit_migration = read("alembic/versions/20261212_0002_purge_audit.py")
     models = read("app/models.py")
     events = read("app/services/events.py")
     visitor = read("app/services/visitor.py")
@@ -144,11 +145,20 @@ def main() -> int:
     )
     check(
         "purge drops whole partitions before deleting rows",
-        "DROP TABLE IF EXISTS" in purge and "DELETE FROM" in purge,
+        "DROP TABLE IF EXISTS" in purge
+        and "DELETE FROM" in purge
+        and "SiteAnalyticsPurgeAudit" in purge
+        and "mode=\"drop\"" in purge
+        and "dry_run" in purge
+        and "site_analytics_purge_audit" in audit_migration,
     )
     check(
         "CLI exposes aggregate and purge commands",
-        "aggregate" in cli and "purge" in cli and "retention-days" in cli,
+        "aggregate" in cli
+        and "purge" in cli
+        and "retention-days" in cli
+        and "--dry-run" in cli
+        and "executed-by" in cli,
     )
     aggregate = read("app/tasks/aggregate_daily.py")
     compact = " ".join(aggregate.split())
@@ -197,6 +207,16 @@ def main() -> int:
         and "UnregisteredSite" in collect
         and "status_code=400" in collect
         and "status_code=403" in collect,
+    )
+    check(
+        "event whitelist is a pure lookup before the origin guard",
+        "validate_whitelisted_event" in events
+        and "TRACK_EVENTS" in events
+        and "clean_props" in events
+        and collect.find("validate_whitelisted_event") != -1
+        and collect.find("origin_is_allowed")
+        > collect.find("validate_whitelisted_event")
+        and "status_code=400" in collect,
     )
     check(
         "site registry and origin allowlist are configuration, not constants",
@@ -327,6 +347,16 @@ def main() -> int:
         and "require_salt_at_rest_key" in entry
         and "HKDF" not in visitor
         and "derive_salt_key" not in visitor,
+    )
+    random_salt = keyed_cipher.decrypt(keyed_cipher.encrypt("ab" * 32))
+    check(
+        "daily salt is random, 32 bytes, and not derived from the wrapping key",
+        len(bytes.fromhex(random_salt)) == 32
+        and bytes.fromhex(random_salt) != test_key
+        and "secrets.token_hex(SALT_BYTES)" in visitor
+        and "derive_salt_key" not in visitor
+        and "HKDF" not in visitor,
+        random_salt,
     )
     check(
         "referrer is reduced to a hostname and utm values are allowlisted",

@@ -26,12 +26,19 @@ falls back to plaintext or keeps using the old salt.  If the old key is
 configured as SALT_AT_REST_KEY_PREVIOUS, the salt is decrypted and immediately
 re-wrapped with the primary key instead.  If Redis is unavailable the caller
 gets SaltStoreError and the collector fails closed.
+
+The AES-256-GCM wrapping key is used only for the static envelope around the
+Redis value.  The HMAC key for ``visitor_id`` is the independently generated
+32-byte daily salt itself; the two keys are never the same value and the salt is
+not derived from the wrapping key.  A Redis flush therefore loses the current
+day's salt (and only that day's visitor continuity), not the wrapping key.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 from collections.abc import Iterable, Mapping
@@ -48,6 +55,24 @@ SALT_BYTES = 32
 SALT_CIPHER_PREFIX = "v1:"
 SALT_CIPHER_AAD = b"site-analytics-visitor-salt-v1"
 SALT_NONCE_BYTES = 12
+
+logger = logging.getLogger(__name__)
+
+# Process-local counter exposed for tests and diagnostics.  A fresh daily salt
+# is created on the first request of the UTC day and again if Redis lost the
+# key (for example after a flush); both paths increment this counter.
+SALT_REGENERATED_TOTAL = 0
+
+
+def salt_regenerated_total() -> int:
+    """Return how many times this process generated a new daily salt."""
+    return SALT_REGENERATED_TOTAL
+
+
+def reset_salt_regenerated_total() -> None:
+    """Reset the process-local counter (tests and diagnostics only)."""
+    global SALT_REGENERATED_TOTAL
+    SALT_REGENERATED_TOTAL = 0
 
 
 class SaltStoreError(RuntimeError):
@@ -233,6 +258,12 @@ class RedisSaltStore:
             ttl = self._ttl(day)
             self._client.set(key, encrypted, nx=True, ex=ttl)
             stored = self._client.get(key)
+            global SALT_REGENERATED_TOTAL
+            SALT_REGENERATED_TOTAL += 1
+            logger.warning(
+                "daily salt was absent from Redis; generated a new one date=%s",
+                day.isoformat(),
+            )
         except SaltStoreError:
             raise
         except Exception as exc:

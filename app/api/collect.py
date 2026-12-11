@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_session
-from app.services.events import normalize_event
+from app.services.events import normalize_event, validate_whitelisted_event
 from app.services.privacy import privacy_opt_out
 from app.services.partitions import ensure_partition
 from app.services.request_guard import (
@@ -70,12 +70,19 @@ def collect_events(
     except UnregisteredSite:
         logger.warning("collect rejected an unregistered site")
         return Response(status_code=400)
+    items = payload if isinstance(payload, list) else [payload]
+    limited = items[: settings.collect_max_batch]
+    # Whitelist and props are a pure lookup: decide them before the CSRF
+    # origin guard, so a non-whitelisted event is rejected even from a valid
+    # origin and can never reach the salt store or the unit of work.
+    for item in limited:
+        if validate_whitelisted_event(item) is None:
+            logger.warning("collect rejected a non-whitelisted event")
+            return Response(status_code=400)
     origin = request_origin(request.headers.get("origin"), request.headers.get("referer"))
     if not origin_is_allowed(origin, settings):
         logger.warning("collect rejected an unlisted origin")
         return Response(status_code=403)
-    items = payload if isinstance(payload, list) else [payload]
-    limited = items[: settings.collect_max_batch]
     now = _server_now(session)
     try:
         salt = salt_store.get_or_create(now.date())

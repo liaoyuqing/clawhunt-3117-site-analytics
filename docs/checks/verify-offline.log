@@ -22,6 +22,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] collector reads the Redis daily salt and fails closed on outage
 [ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
 [ok] collector refuses unregistered sites and unlisted origins
+[ok] event whitelist is a pure lookup before the origin guard
 [ok] site registry and origin allowlist are configuration, not constants
 [ok] startup installs log redaction for client addresses
 [ok] no third-party analytics SDK is referenced
@@ -35,10 +36,11 @@ OFFLINE VERIFY MODE=sqlite
 [ok] visitor id changes per component and when the daily salt rotates
 [ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
+[ok] daily salt is random, 32 bytes, and not derived from the wrapping key
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] offline entrypoint and PG skip path are present
-OFFLINE CHECKS OK (39 checks)
+OFFLINE CHECKS OK (41 checks)
 [ok] SQLite quick check excludes the implicit rowid column
 [ok] event table exposes exactly the 17 documented columns
 [ok] event table has no raw IP or full user-agent column
@@ -83,4 +85,4 @@ OFFLINE CHECKS OK (39 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)
+OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)

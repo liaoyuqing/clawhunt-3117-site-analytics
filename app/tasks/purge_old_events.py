@@ -16,9 +16,14 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.models import SiteAnalyticsPurgeAudit
+
 PARTITION_PREFIX = "site_analytics_event_"
 DEFAULT_PARTITION = "site_analytics_event_default"
 DEFAULT_RETENTION_DAYS = 180
+# The audit trail is retained for three years, independently of the 180-day
+# raw-event window.  The purge never deletes from the audit table.
+AUDIT_RETENTION_DAYS = 3 * 365
 _SAFE_NAME = re.compile(r"^site_analytics_event_[0-9_]+$")
 _UPPER_BOUND = re.compile(r"TO \('([^']+)'\)")
 
@@ -87,20 +92,107 @@ def list_partitions(session: Session) -> list[tuple[str, str | None]]:
     return [(row[0], row[1]) for row in rows]
 
 
+def partition_row_count(session: Session, name: str) -> int:
+    """Count rows before a destructive drop; the name is allowlisted first."""
+    if name == DEFAULT_PARTITION or not _SAFE_NAME.match(name):
+        raise ValueError(f"refusing to count an unsafe partition name: {name!r}")
+    return int(session.execute(text(f'SELECT count(*) FROM "{name}"')).scalar_one())
+
+
+def drop_partition(session: Session, name: str) -> None:
+    """Drop one whole monthly partition after the audit row is committed."""
+    if not _SAFE_NAME.match(name):
+        raise ValueError(f"refusing to drop an unsafe partition name: {name!r}")
+    session.execute(text(f'DROP TABLE IF EXISTS "{name}"'))
+
+
+def _write_audit(
+    session: Session,
+    *,
+    partition_name: str,
+    rows_in_partition: int,
+    mode: str,
+    dry_run: bool,
+    executed_by: str,
+) -> SiteAnalyticsPurgeAudit:
+    """Commit the audit row before the destructive action it describes."""
+    row = SiteAnalyticsPurgeAudit(
+        partition_name=partition_name,
+        rows_in_partition=rows_in_partition,
+        mode=mode,
+        dry_run=dry_run,
+        executed_by=executed_by,
+    )
+    session.add(row)
+    session.commit()
+    return row
+
+
 def purge_old_events(
     session: Session,
     *,
     retention_days: int = DEFAULT_RETENTION_DAYS,
     now: datetime | None = None,
+    dry_run: bool = False,
+    executed_by: str = "purge_old_events",
 ) -> dict:
-    """Drop partitions wholly older than the cutoff; trim the rest."""
+    """Drop expired partitions with an audit-first trail; trim the rest.
+
+    ``--dry-run`` writes one audit row per candidate partition with
+    mode=dry_run and does not drop or delete anything.  A real run writes and
+    commits the audit row first, then drops the table; if the drop fails the
+    row is changed to mode=failed.  This is a physical retention policy for
+    raw events, not a soft delete of a business table.
+    """
     now = now or datetime.now(timezone.utc)
     cutoff = retention_cutoff(now, retention_days)
     plan = plan_partitions(list_partitions(session), cutoff)
-    for name in plan["drop"]:
-        if not _SAFE_NAME.match(name):
-            continue
-        session.execute(text(f'DROP TABLE IF EXISTS "{name}"'))
+    candidates = [name for name in plan["drop"] if _SAFE_NAME.match(name)]
+    row_counts = {
+        name: partition_row_count(session, name) for name in candidates
+    }
+    if dry_run:
+        for name in candidates:
+            _write_audit(
+                session,
+                partition_name=name,
+                rows_in_partition=row_counts[name],
+                mode="dry_run",
+                dry_run=True,
+                executed_by=executed_by,
+            )
+        return {
+            "cutoff": cutoff.isoformat(),
+            "dropped": [],
+            "would_drop": candidates,
+            "failed": [],
+            "deleted_rows": 0,
+            "audited": len(candidates),
+        }
+    dropped: list[str] = []
+    failed: list[dict] = []
+    for name in candidates:
+        audit = _write_audit(
+            session,
+            partition_name=name,
+            rows_in_partition=row_counts[name],
+            mode="drop",
+            dry_run=False,
+            executed_by=executed_by,
+        )
+        try:
+            drop_partition(session, name)
+            session.commit()
+            dropped.append(name)
+        except Exception as exc:  # pragma: no cover - failure path is mocked
+            session.rollback()
+            audit.mode = "failed"
+            session.add(audit)
+            try:
+                session.commit()
+            except Exception:  # pragma: no cover - last-resort logging
+                session.rollback()
+            failed.append({"partition": name, "error": type(exc).__name__})
     deleted = 0
     for name in plan["trim"]:
         if name != DEFAULT_PARTITION and not _SAFE_NAME.match(name):
@@ -111,4 +203,10 @@ def purge_old_events(
         )
         deleted += max(result.rowcount, 0)
     session.commit()
-    return {"cutoff": cutoff.isoformat(), "dropped": plan["drop"], "deleted_rows": deleted}
+    return {
+        "cutoff": cutoff.isoformat(),
+        "dropped": dropped,
+        "failed": failed,
+        "deleted_rows": deleted,
+        "audited": len(candidates),
+    }

@@ -6,9 +6,10 @@ Run against a dedicated database whose name contains 3117:
     set TEST_DATABASE_URL=postgresql+psycopg://.../site_analytics_test_3117c
     python scripts/pg_schema_check.py
 
-Exit 0 only when the migrated table has exactly 17 columns, no IP/UA column,
-a partitioned parent with YYYYMM monthly children, and an insert that names
-an IP column is rejected by PostgreSQL.
+Exit 0 only when the migrated event table has exactly 17 columns, no IP/UA
+column, a partitioned parent with YYYYMM monthly children, the seven-column
+purge audit table exists, and an insert that names an IP column is rejected by
+PostgreSQL.
 """
 from __future__ import annotations
 
@@ -53,12 +54,19 @@ def main() -> int:
             "JOIN pg_class child ON child.oid = pg_inherits.inhrelid "
             "WHERE parent.relname = 'site_analytics_event' ORDER BY child.relname"
         )).scalars().all()
+        audit_columns = conn.execute(text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'site_analytics_purge_audit' "
+            "ORDER BY ordinal_position"
+        )).scalars().all()
     print(f"EVENT_COLUMNS={len(columns)}")
     print("COLUMNS=" + ",".join(columns))
     banned = [name for name in columns if BANNED.search(name)]
     print(f"BANNED_COLUMNS={banned}")
     print(f"RELKIND={relkind}")
     print("PARTITIONS=" + ",".join(partitions))
+    print(f"AUDIT_COLUMNS={len(audit_columns)}")
+    print("AUDIT_COLUMN_NAMES=" + ",".join(audit_columns))
     ok = (
         len(columns) == 17
         and set(columns) == EXPECTED_COLUMNS
@@ -66,6 +74,10 @@ def main() -> int:
         and relkind == "p"
         and len(partitions) >= 3
         and all(PARTITION_NAME.match(name) for name in partitions)
+        and audit_columns == [
+            "id", "partition_name", "rows_in_partition", "mode", "dry_run",
+            "executed_at", "executed_by",
+        ]
     )
     try:
         with engine.begin() as conn:

@@ -3,5 +3,7 @@ COLUMNS=id,org_id,site_id,event_name,visitor_id,path,referrer_domain,utm,device_
 BANNED_COLUMNS=[]
 RELKIND=p
 PARTITIONS=site_analytics_event_202606,site_analytics_event_202607,site_analytics_event_202611,site_analytics_event_202612,site_analytics_event_202701
+AUDIT_COLUMNS=7
+AUDIT_COLUMN_NAMES=id,partition_name,rows_in_partition,mode,dry_run,executed_at,executed_by
 IP_INSERT_ERROR=column "ip" of relation "site_analytics_event" does not exist
 PG SCHEMA OK

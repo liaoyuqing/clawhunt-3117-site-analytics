@@ -26,11 +26,12 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `app/tasks/purge_old_events.py` | 180-day retention |
 | `app/cli.py` | `aggregate` and `purge` commands |
 | `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
+| `alembic/versions/20261212_0002_purge_audit.py` | purge audit table, independent of the 180-day window |
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
 | `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
 | `scripts/verify_offline.py` | one command that runs both offline checks in a clean environment |
-| `scripts/offline_checks.py` | static checks without a database (39 checks) |
+| `scripts/offline_checks.py` | static checks without a database (41 checks) |
 | `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (43 checks) |
 | `scripts/gen_salt_key.py` | generates the required `SALT_AT_REST_KEY` (32 bytes, base64) |
 | `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe; prints SKIP and exits 0 when `TEST_DATABASE_URL` is absent |
@@ -40,6 +41,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `docs/checks/` | captured test output used by the delivery report |
 | `docs/salt-at-rest.md` | required key and rotation contract for the Redis salt envelope |
 | `docs/sql-dialects.md` | why AC4 is not only SQLite: the three core statements compile and run on both dialects |
+| `docs/purge-audit.md` | audit ordering, dry-run, failure and three-year retention |
 
 ## Quick start
 
@@ -69,6 +71,11 @@ startup with an actionable message.  The rotation contract is in
 both configured keys fail, the day salt is regenerated, only its ciphertext is
 written, and that request fails closed (503) with no rows and no plaintext.
 
+These are **two different keys**.  `SALT_AT_REST_KEY` only protects the static
+Redis envelope; the HMAC key inside `visitor_id` is the independently generated
+32-byte random daily salt.  The salt is never derived from the wrapping key and
+the two values are never equal (pinned by `test_envelope_key_is_not_the_hmac_key`).
+
 ```bash
 cd site-web
 npm install
@@ -96,15 +103,15 @@ Three tiers, from no database at all to the full suite:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | requires the real key, runs both offline tiers and prints `OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)`; sufficient to review AC2, AC4's SQLite tier and the retention rule without PostgreSQL |
-| `python scripts/offline_checks.py` | Python only | 39 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist, privacy branches, PV/UV source, visitor hash, envelope encryption, referrer/utm rules, context-anchored secret redaction, pure retention plan |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | requires the real key, runs both offline tiers and prints `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)`; sufficient to review AC2, AC4's SQLite tier and the retention rule without PostgreSQL |
+| `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: runs both offline tiers and the full pytest suite, then prints `OFFLINE VERIFY OK (mode=postgres, checks=39, e2e=43, pytest=92 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: runs both offline tiers and the full pytest suite, then prints `OFFLINE VERIFY OK (mode=postgres, checks=41, e2e=43, pytest=99 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
 
-Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (39 checks)`,
+Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (41 checks)`,
 `OFFLINE E2E OK (43 checks)`) and exit non-zero on the first failure.
 `verify_offline.py` first validates `SALT_AT_REST_KEY` and fails with the
 actionable startup message when it is absent or malformed; it strips
@@ -116,7 +123,7 @@ an existing `TEST_DATABASE_URL` and skips the container; the PostgreSQL tests
 are an extra authoritative layer, not the only proof.  `tests/test_sql_dialects.py`
 pins that the three core statements are the same object for both dialects.
 
-## Configuration
+## Configuration and keys
 
 All settings are environment variables (`app/config.py`); no credential is
 hard-coded.
@@ -125,7 +132,7 @@ hard-coded.
 | --- | --- | --- |
 | `DATABASE_URL` | local PostgreSQL URL | SQLAlchemy URL for PostgreSQL 16 |
 | `REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the daily salt; read from the environment |
-| `SALT_AT_REST_KEY` | **required, no default** | 32-byte AES-256-GCM key (64 hex or base64) that wraps the daily salts before they reach Redis; must be separate from `DATABASE_URL`; generate with `python scripts/gen_salt_key.py --dotenv`; missing/malformed aborts startup |
+| `SALT_AT_REST_KEY` | **required, no default** | 32-byte AES-256-GCM key (64 hex or base64) that wraps the daily salts before they reach Redis; **only** an envelope key, never the HMAC key; must be separate from `DATABASE_URL`; generate with `python scripts/gen_salt_key.py --dotenv`; missing/malformed aborts startup |
 | `SALT_AT_REST_KEY_PREVIOUS` | empty | optional old key, read-only during rotation; old envelopes are re-wrapped with the current key on read |
 | `SITE_DEFAULT_ID` | `00000000-0000-0000-0000-000000000001` | site used when `X-Site-Id` is absent; always registered |
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
@@ -163,9 +170,11 @@ query strings, request headers, or any client identifier that survives a day.
 | `join_step` | `step` in `1`, `2`, `3`, `submit` | `step` column |
 | `form_error` | `field` in the form field allowlist | `field_name` only |
 
-Anything else is acknowledged with `204` and discarded.  The browser check in
-`site-web/src/lib/track.ts` is a convenience; the server re-validates every event
-in `app/services/events.py`.
+Anything else is rejected with `400` before the origin check and stores no row.
+The check is a pure lookup over `TRACK_EVENTS` plus `clean_props` in
+`app/services/events.py::validate_whitelisted_event`, so a non-whitelisted event
+is refused even from an allowed origin.  The browser check in
+`site-web/src/lib/track.ts` is a convenience; the server re-validates every event.
 
 ## Privacy controls
 
@@ -230,6 +239,9 @@ key_id          = sha256(key)[:8]
 TTL             = seconds until the next UTC midnight
 ```
 
+The AES key above is only the envelope key.  The HMAC key is the random daily
+salt itself; it is not the AES key and it is not derived from it.
+
 - the ciphertext and TTL are written with Redis `SET ... NX EX`, so the first
   collector creates the value and later collectors decrypt and reuse it; every UTC
   day gets a new random salt and the old key expires at the UTC boundary;
@@ -255,6 +267,11 @@ TTL             = seconds until the next UTC midnight
 - if Redis is unavailable, `SaltStoreError` makes the collector return `503` with
   `Retry-After: 1` and store no rows.  It never silently derives or reuses another
   salt, which would split or merge daily UV counts;
+- if the day key is missing (including after a Redis flush), the store generates
+  a fresh random salt, writes only its ciphertext, increments the process-local
+  `salt_regenerated_total` counter, logs a WARN line with the UTC date and no IP
+  or UA, and continues serving.  Only that day's visitor continuity is lost;
+  there is no cross-day linkage because every UTC day already has its own salt.
 - a leaked daily salt exposes only same-day linkability for that date; the next UTC
   day is a new random value and the leaked key expires at midnight.
 
@@ -303,6 +320,15 @@ returns the exact `drop`/`trim` lists; `offline_checks.py` and
 2026-07, default table) and assert the second run drops nothing.  PostgreSQL is
 only the executor and an extra authoritative test.
 
+`--dry-run` writes one `site_analytics_purge_audit` row per candidate with
+`mode=dry_run`, `rows_in_partition` and the operator, and drops nothing.  A real
+run **commits the audit row first**, then drops the partition; a failed drop
+changes that row to `mode=failed`.  The audit table is not partitioned, is never
+targeted by the 180-day purge, and is retained for three years
+(`AUDIT_RETENTION_DAYS=1095`).  The drop is a physical raw-event retention
+policy required by AC2/retention, not a soft delete of a business table: the
+business tables keep their `deleted_at` columns.
+
 ## API
 
 ### `POST /api/site/collect`
@@ -313,9 +339,10 @@ Body: one object or an array of up to 20 objects.
 {"event":"visit_step","props":{"step":"2"},"path":"/visit","referrer":"https://example.com/news","utm":{"source":"news"},"device":"mobile"}
 ```
 
-Returns `204` for accepted, discarded, oversized or privacy-signalled requests;
-a privacy drop also carries `X-Analytics-Skipped: privacy`,
-`400` for an unregistered/malformed `X-Site-Id`, and `403` for an origin outside
+Returns `204` for accepted, oversized or privacy-signalled requests; a privacy
+drop also carries `X-Analytics-Skipped: privacy`,
+`400` for a non-whitelisted event or an unregistered/malformed `X-Site-Id`, and
+`403` for an origin outside
 `ALLOWED_ORIGINS`.  Optional `X-Site-Id` selects a registered site; otherwise
 `SITE_DEFAULT_ID` is used.  DNT/GPC are checked before these guards and always
 win with `204`.
@@ -354,9 +381,9 @@ rejected rather than treated as global access.
 ## Tests and evidence
 
 - `pytest` without `TEST_DATABASE_URL` exits 0: the offline tests run and the
-  PostgreSQL tests skip (49 passed, 43 skipped on the captured run).  With a
+  PostgreSQL tests skip (55 passed, 44 skipped on the captured run).  With a
   dedicated PostgreSQL 16 database the full suite runs Alembic on a clean
-  schema and reports **92 passed**; `docs/checks/pytest-pg16.log` starts with
+  schema and reports **99 passed**; `docs/checks/pytest-pg16.log` starts with
   the real `SELECT version()` line.
 - `npm test` in `site-web` runs Vitest with jsdom and mocks `sendBeacon`; it
   asserts zero calls under navigator/window DNT, `navigator.msDoNotTrack` and GPC,
@@ -365,10 +392,10 @@ rejected rather than treated as global access.
 - `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the review entry
   point for AC2, AC4 and the retention rule.  It validates the required key,
   strips only `DATABASE_URL`/`REDIS_URL` from the child environment and prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=39, e2e=43)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=41, e2e=43)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres`, runs the full pytest suite and
   prints the real passed count.
-- `python scripts/offline_checks.py` (39 checks) does not connect to PostgreSQL
+- `python scripts/offline_checks.py` (41 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
   model on SQLite, checks the visitor hash and envelope-encryption code, the
   referrer/utm rules, the pure partition plan, the TypeScript privacy branches
@@ -384,7 +411,8 @@ rejected rather than treated as global access.
   `verify-offline-pg.log`, `verify-offline-nokey.log`, `offline-checks.log`,
   `offline-e2e.log`, `pytest-pg16.log`,
   `pytest-offline.log`, `vitest.log`, `log-redaction.log`, `alembic.log`,
-  `alembic-down.log`, `selftest.log`, `pg-schema.log` and `purge-real.log`.
+  `alembic-down.log`, `selftest.log`, `pg-schema.log`, `purge-pg16.log` and
+  `purge-real.log`.
 - `tests/test_request_guard.py` covers site registration and Origin/Referer
   allowlisting, including the default-deny empty allowlist;
   `tests/test_log_redaction.py` covers filter installation and the collector
@@ -393,8 +421,10 @@ rejected rather than treated as global access.
   referrer/utm sanitisation offline; `tests/test_salt_cipher.py` covers the
   required key at startup, current-key encryption, previous-key re-wrapping,
   double-mismatch regeneration plus the 503/zero-write route, and ciphertext in
-  override mode; `tests/test_sql_dialects.py` pins the PostgreSQL/SQLite
-  statement equivalence.
+  override mode, the AES/HMAC key separation and the Redis-flush regeneration
+  counter; `tests/test_purge_audit.py` pins audit-before-drop, dry-run and the
+  failed-drop row; `tests/test_collect_order.py` pins whitelist-before-origin;
+  `tests/test_sql_dialects.py` pins the PostgreSQL/SQLite statement equivalence.
 
 ## Known boundaries
 
@@ -405,6 +435,11 @@ rejected rather than treated as global access.
   supply and rotate that one secret; startup fails fast when it is absent or
   malformed.  Rotation loses at most the current day's visitor continuity by
   design (see `docs/salt-at-rest.md`).  Rate limiting is left to the deployment edge.
+- The purge is a physical retention drop with an audit trail, not a soft delete:
+  `site_analytics_purge_audit` records the partition, row count, mode, dry-run
+  flag, timestamp and operator before the DROP.  The audit table is retained for
+  three years and never touched by the 180-day event purge.  `--dry-run` writes
+  audit rows only.
 - The aggregate and purge commands are CLI entry points; the deployment scheduler
   (cron, systemd timer or a job runner) is outside this repository.
 - Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy

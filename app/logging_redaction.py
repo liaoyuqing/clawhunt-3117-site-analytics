@@ -69,7 +69,15 @@ class RedactClientAddresses(logging.Filter):
             record.exc_text = redact("".join(traceback.format_exception(*record.exc_info)))
         return True
 
-_TARGETS = ("", "app", "uvicorn", "uvicorn.access", "uvicorn.error")
+_TARGETS = (
+    "",
+    "app",
+    "app.api.collect",
+    "app.services.visitor",
+    "uvicorn",
+    "uvicorn.access",
+    "uvicorn.error",
+)
 
 def install_log_redaction() -> None:
     """Attach the filter once per target logger; safe to call repeatedly."""

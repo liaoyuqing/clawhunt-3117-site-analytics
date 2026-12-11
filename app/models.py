@@ -12,6 +12,7 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Date,
     DateTime,
     Integer,
@@ -84,3 +85,25 @@ class SiteAnalyticsDaily(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SiteAnalyticsPurgeAudit(Base):
+    """One audit row per retention decision or partition drop.
+
+    This table is deliberately not partitioned and is never targeted by the
+    180-day event purge: the audit trail is retained for three years,
+    independently from the raw-event retention window.
+    """
+
+    __tablename__ = "site_analytics_purge_audit"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    partition_name: Mapped[str] = mapped_column(String(63), nullable=False)
+    rows_in_partition: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # mode is dry_run, drop or failed; dry_run is kept separately for reports.
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    dry_run: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    executed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    executed_by: Mapped[str] = mapped_column(String(128), nullable=False)
