@@ -53,6 +53,23 @@ def test_summary_trend_and_funnels_match_seed(client, db_session):
     ]
 
 
+def test_trend_uv_counts_only_page_view_visitors(client, db_session):
+    add_event(db_session, visitor_id="a", occurred_at=DAY1)
+    add_event(db_session, visitor_id="a", occurred_at=DAY1, path="/pricing")
+    add_event(db_session, visitor_id="b", event_name="cta_click", occurred_at=DAY1)
+    add_event(db_session, visitor_id="c", event_name="visit_step", step="1", occurred_at=DAY1)
+    db_session.commit()
+    response = client.get(
+        "/api/site-admin/analytics/summary",
+        params={"from": "2026-12-01", "to": "2026-12-01"},
+        headers=USER_HEADERS,
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["trend"] == [{"day": "2026-12-01", "pv": 2, "uv": 1}]
+    assert payload["funnels"]["visit"][0] == {"step": "1", "count": 1}
+
+
 def test_summary_filters_by_site_scope(client, db_session):
     _seed(db_session)
     response = client.get(

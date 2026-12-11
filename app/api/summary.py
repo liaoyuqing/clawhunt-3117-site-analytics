@@ -2,6 +2,11 @@
 
 S2-IAM integration point: replace get_principal() with token introspection and
 scope resolution.  The stub reads X-User-Id / X-Roles / X-Sites headers.
+
+PV and UV use the same source as the daily aggregate: PV counts page_view rows
+and UV counts the distinct visitors behind those rows.  The visit and join
+funnels count visit_step / join_step rows by step, so they are never mixed into
+the page-view metrics.
 """
 from __future__ import annotations
 
@@ -57,17 +62,29 @@ def get_principal(
     return Principal(user_id=x_user_id, roles=roles, site_ids=_parse_sites(x_sites))
 
 
-@router.get("/summary")
-def analytics_summary(
-    date_from: date = Query(alias="from"),
-    date_to: date = Query(alias="to"),
-    session: Session = Depends(get_session),
-    principal: Principal = Depends(get_principal),
+def _day_bucket(session: Session):
+    """UTC day bucket; SQLite has no timezone() so it groups on date() instead."""
+    column = SiteAnalyticsEvent.occurred_at
+    if session.get_bind().dialect.name == "sqlite":
+        return func.date(column).label("day")
+    return cast(func.timezone("UTC", column), Date).label("day")
+
+
+def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def build_summary(
+    session: Session,
+    date_from: date,
+    date_to: date,
+    site_ids: frozenset[UUID] | None = None,
 ) -> dict:
-    if date_from > date_to:
-        raise HTTPException(status_code=422, detail="from must be on or before to")
-    if (date_to - date_from).days > 366:
-        raise HTTPException(status_code=422, detail="range must not exceed 366 days")
+    """Trend and funnels for a date range; callable without the HTTP layer."""
     start = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
     filters = [
@@ -75,20 +92,21 @@ def analytics_summary(
         SiteAnalyticsEvent.occurred_at < end,
         SiteAnalyticsEvent.deleted_at.is_(None),
     ]
-    if principal.site_ids is not None:
-        filters.append(SiteAnalyticsEvent.site_id.in_(principal.site_ids))
-    day_col = cast(func.timezone("UTC", SiteAnalyticsEvent.occurred_at), Date).label("day")
+    if site_ids is not None:
+        filters.append(SiteAnalyticsEvent.site_id.in_(site_ids))
+    page_view = SiteAnalyticsEvent.event_name == "page_view"
+    day_col = _day_bucket(session)
     trend_rows = session.execute(
         select(
             day_col,
-            func.count().filter(SiteAnalyticsEvent.event_name == "page_view").label("pv"),
-            func.count(func.distinct(SiteAnalyticsEvent.visitor_id)).label("uv"),
+            func.count().filter(page_view).label("pv"),
+            func.count(func.distinct(SiteAnalyticsEvent.visitor_id)).filter(page_view).label("uv"),
         )
         .where(*filters)
         .group_by(day_col)
         .order_by(day_col)
     ).all()
-    trend_map = {row.day: {"pv": int(row.pv), "uv": int(row.uv)} for row in trend_rows}
+    trend_map = {_as_date(row.day): {"pv": int(row.pv), "uv": int(row.uv)} for row in trend_rows}
     trend = []
     cursor = date_from
     while cursor <= date_to:
@@ -100,6 +118,20 @@ def analytics_summary(
         "join": _funnel(session, filters, "join_step", JOIN_ORDER),
     }
     return {"trend": trend, "funnels": funnels}
+
+
+@router.get("/summary")
+def analytics_summary(
+    date_from: date = Query(alias="from"),
+    date_to: date = Query(alias="to"),
+    session: Session = Depends(get_session),
+    principal: Principal = Depends(get_principal),
+) -> dict:
+    if date_from > date_to:
+        raise HTTPException(status_code=422, detail="from must be on or before to")
+    if (date_to - date_from).days > 366:
+        raise HTTPException(status_code=422, detail="range must not exceed 366 days")
+    return build_summary(session, date_from, date_to, principal.site_ids)
 
 
 def _funnel(session: Session, filters: list, event_name: str, order: tuple[str, ...]) -> list[dict]:

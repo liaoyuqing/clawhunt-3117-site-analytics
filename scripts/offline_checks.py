@@ -95,6 +95,19 @@ def main() -> int:
         "CLI exposes aggregate and purge commands",
         "aggregate" in cli and "purge" in cli and "retention-days" in cli,
     )
+    aggregate = read("app/tasks/aggregate_daily.py")
+    compact = " ".join(aggregate.split())
+    check(
+        "daily UV counts distinct page_view visitors only",
+        'func.count(func.distinct(event.visitor_id)).filter(page_view).label("uv")' in compact
+        and 'page_view = event.event_name == "page_view"' in aggregate,
+    )
+    compact_summary = " ".join(summary.split())
+    check(
+        "summary trend UV uses the same page_view filter",
+        "func.count(func.distinct(SiteAnalyticsEvent.visitor_id)).filter(page_view)"
+        in compact_summary,
+    )
     check(
         "track honours DNT and GPC before sending",
         "doNotTrack" in track and "globalPrivacyControl" in track,

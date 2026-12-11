@@ -1,0 +1,17 @@
+# Disposable PostgreSQL 16 for `scripts/selftest.sh` / `selftest.ps1`.
+# The test fixture drops and recreates the public schema, so this container must
+# never point at a shared database.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: site_analytics_test_3117
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d site_analytics_test_3117"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

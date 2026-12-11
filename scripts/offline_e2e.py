@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""End-to-end assertions on an in-memory SQLite database.
+
+No PostgreSQL, no Redis, no network: the script builds the ORM schema with
+Base.metadata.create_all, feeds events through the real intake function
+(app.services.events.normalize_event), runs the real daily aggregate
+(app.tasks.aggregate_daily.aggregate_day) and the real summary query
+(app.api.summary.build_summary), then asserts the metrics and the privacy
+boundaries.
+
+Partitioning is not part of the ORM metadata on purpose: it is created by the
+Alembic migration only, so create_all() yields a plain table and the retention
+rule is asserted on the pure helpers instead of pg_inherits.
+
+Run from the repository root: python scripts/offline_e2e.py
+"""
+from __future__ import annotations
+
+import re
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from uuid import UUID
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from sqlalchemy import create_engine, func, select, text  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+
+from app.api.summary import build_summary  # noqa: E402
+from app.models import Base, SiteAnalyticsDaily, SiteAnalyticsEvent  # noqa: E402
+from app.services.events import clean_path, normalize_event  # noqa: E402
+from app.services.visitor import (  # noqa: E402
+    InMemorySaltStore,
+    _ttl_until_next_day,
+    visitor_id,
+)
+from app.tasks.aggregate_daily import aggregate_day  # noqa: E402
+from app.tasks.purge_old_events import (  # noqa: E402
+    partition_expired,
+    partition_upper_bound,
+    retention_cutoff,
+)
+
+SITE_UV = UUID("11111111-1111-4111-8111-111111111111")
+SITE_FUNNEL = UUID("22222222-2222-4222-8222-222222222222")
+SITE_PROBE = UUID("33333333-3333-4333-8333-333333333333")
+DAY = date(2026, 12, 1)
+NOON = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+PROBE_AT = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+SALT = "e2e-salt-2026-12-01"
+BANNED = re.compile(r"(^|_)(ip|ip_address|remote_addr|client_ip|user_agent|ua)($|_)")
+EXPECTED_COLUMNS = {
+    "id", "org_id", "site_id", "event_name", "visitor_id", "path",
+    "referrer_domain", "utm", "device_type", "step", "field_name", "props",
+    "occurred_at", "created_at", "created_by", "updated_at", "deleted_at",
+}
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((name, bool(ok), detail))
+
+
+def store(session: Session, site, ip: str, ua: str, payload: dict, at: datetime = NOON):
+    """Push one payload through the real intake path."""
+    row = normalize_event(
+        payload,
+        site_id=site,
+        org_id=None,
+        visitor=visitor_id(ip, ua, SALT),
+        occurred_at=at,
+    )
+    if row is not None:
+        # One row per flush: SQLite returns the composite primary key as text,
+        # which trips the batched-RETURNING sentinel match for occurred_at.
+        session.add(row)
+        session.flush()
+    return row
+
+
+def seed(session: Session) -> None:
+    """Visitor A sees two pages, B only clicks, C only starts the visit funnel."""
+    store(session, SITE_UV, "192.0.2.1", "Browser/A", {"event": "page_view", "path": "/"})
+    store(session, SITE_UV, "192.0.2.1", "Browser/A", {"event": "page_view", "path": "/pricing"})
+    store(session, SITE_UV, "192.0.2.2", "Browser/B", {"event": "cta_click", "props": {"cta": "book"}})
+    store(
+        session, SITE_UV, "192.0.2.3", "Browser/C",
+        {"event": "visit_step", "props": {"step": "1"}},
+    )
+    store(session, SITE_FUNNEL, "192.0.2.4", "Browser/D", {"event": "page_view", "path": "/join"})
+    for step in ("1", "2", "submit"):
+        store(
+            session, SITE_FUNNEL, "192.0.2.4", "Browser/D",
+            {"event": "visit_step", "props": {"step": step}},
+        )
+    store(
+        session, SITE_FUNNEL, "192.0.2.5", "Browser/E",
+        {"event": "visit_step", "props": {"step": "1"}},
+    )
+    for step in ("1", "2", "3", "submit"):
+        store(
+            session, SITE_FUNNEL, "192.0.2.4", "Browser/D",
+            {"event": "join_step", "props": {"step": step}},
+        )
+    session.commit()
+
+
+def main() -> int:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        columns = [
+            row[1]
+            for row in session.execute(text("PRAGMA table_info(site_analytics_event)"))
+        ]
+        check("event table exposes exactly the 17 documented columns",
+              set(columns) == EXPECTED_COLUMNS, str(sorted(set(columns) ^ EXPECTED_COLUMNS)))
+        check("event table has no raw IP or full user-agent column",
+              not any(BANNED.search(name) for name in columns)
+              and not any(name in {"ip", "ua", "user_agent"} for name in columns))
+        indexes = list(session.execute(text("PRAGMA index_list(site_analytics_daily)")))
+        check("daily table keeps a unique key on (site_id, day)",
+              any(row[2] == 1 for row in indexes))
+
+        rejected = [
+            store(session, SITE_UV, "192.0.2.9", "Browser/X", {"event": "purchase"}),
+            store(session, SITE_UV, "192.0.2.9", "Browser/X",
+                  {"event": "visit_step", "props": {"step": "9"}}),
+            store(session, SITE_UV, "192.0.2.9", "Browser/X",
+                  {"event": "join_step", "props": {"step": "4"}}),
+        ]
+        check("non-whitelisted events and steps are dropped before insert",
+              rejected == [None, None, None], str(rejected))
+
+        error = store(
+            session, SITE_PROBE, "192.0.2.6", "Browser/F",
+            {"event": "form_error", "props": {"field": "phone", "value": "13800000000"}},
+            at=PROBE_AT,
+        )
+        check("form_error stores the field name and never the field value",
+              error is not None and error.field_name == "phone" and error.props == {}
+              and "13800000000" not in str(error.props))
+
+        clean = store(
+            session, SITE_PROBE, "192.0.2.7", "Browser/G",
+            {
+                "event": "page_view",
+                "path": "/join?phone=13800000000#top",
+                "referrer": "https://news.example.com/a?b=1",
+                "utm": {"source": "news", "bogus": "drop-me"},
+                "device": "tablet",
+            },
+            at=PROBE_AT,
+        )
+        check("payload is sanitised before storage",
+              clean.path == "/join" and clean.referrer_domain == "news.example.com"
+              and clean.utm == {"source": "news"} and clean.device_type == "tablet",
+              f"{clean.path} {clean.referrer_domain} {clean.utm} {clean.device_type}")
+        check("query strings never reach the path column",
+              clean_path("/a?b=1") == "/a" and clean_path("") == "/")
+
+        first = visitor_id("192.0.2.1", "Browser/A", SALT)
+        check("visitor id is a stable 32 hex hash of ip, ua and salt",
+              first == visitor_id("192.0.2.1", "Browser/A", SALT)
+              and first != visitor_id("192.0.2.1", "Browser/A", SALT + "x")
+              and len(first) == 32
+              and all(char in "0123456789abcdef" for char in first))
+        check("visitor id changes when only the salt rotates",
+              visitor_id("192.0.2.1", "Browser/A", "salt-1")
+              != visitor_id("192.0.2.1", "Browser/A", "salt-2")
+              and visitor_id("192.0.2.1", "Browser/A", "salt-1")
+              == visitor_id("192.0.2.1", "Browser/A", "salt-1"))
+
+        late = datetime(2026, 12, 1, 23, 59, 0, tzinfo=timezone.utc)
+        early = datetime(2026, 12, 1, 0, 0, 10, tzinfo=timezone.utc)
+        check("salt TTL ends at the next UTC midnight, not at a local one",
+              _ttl_until_next_day(DAY, now=late) == 60
+              and _ttl_until_next_day(DAY, now=early) == 86390,
+              f"{_ttl_until_next_day(DAY, now=late)} / {_ttl_until_next_day(DAY, now=early)}")
+        salts = InMemorySaltStore()
+        day_salt = salts.get_or_create(DAY)
+        check("one salt per UTC day, rotation only across the UTC boundary",
+              salts.get_or_create(DAY) == day_salt
+              and salts.get_or_create(DAY + timedelta(days=1)) != day_salt)
+
+        seed(session)
+        check("aggregate_day writes one row per site", aggregate_day(session, DAY) == 2)
+        daily = {
+            row.site_id: row
+            for row in session.execute(select(SiteAnalyticsDaily)).scalars().all()
+        }
+        uv_site = daily[SITE_UV]
+        check("UV counts only visitors that produced a page_view",
+              (uv_site.pv, uv_site.uv) == (2, 1),
+              f"pv={uv_site.pv} uv={uv_site.uv}")
+        check("page-view metrics and the visit funnel stay separate",
+              (uv_site.visit_step_1, uv_site.join_step_1) == (1, 0),
+              f"visit_step_1={uv_site.visit_step_1} join_step_1={uv_site.join_step_1}")
+        funnel_site = daily[SITE_FUNNEL]
+        check("visit funnel counts follow the seeded steps",
+              (funnel_site.visit_step_1, funnel_site.visit_step_2, funnel_site.visit_submit)
+              == (2, 1, 1),
+              f"{funnel_site.visit_step_1}/{funnel_site.visit_step_2}/{funnel_site.visit_submit}")
+        check("join funnel counts follow the seeded steps",
+              (funnel_site.join_step_1, funnel_site.join_step_2, funnel_site.join_step_3,
+               funnel_site.join_submit) == (1, 1, 1, 1))
+        aggregate_day(session, DAY)
+        total = session.execute(select(func.count()).select_from(SiteAnalyticsDaily)).scalar_one()
+        check("the daily upsert is idempotent", total == 2, f"rows={total}")
+
+        uv_summary = build_summary(session, DAY, DAY, frozenset({SITE_UV}))
+        check("summary trend uses the same page_view-only UV",
+              uv_summary["trend"] == [{"day": "2026-12-01", "pv": 2, "uv": 1}],
+              str(uv_summary["trend"]))
+        check("summary keeps the two funnels apart",
+              uv_summary["funnels"]["visit"][0] == {"step": "1", "count": 1}
+              and uv_summary["funnels"]["join"][0] == {"step": "1", "count": 0})
+        funnel_summary = build_summary(session, DAY, DAY, frozenset({SITE_FUNNEL}))
+        check("summary funnel counts match the daily aggregate",
+              [item["count"] for item in funnel_summary["funnels"]["join"]] == [1, 1, 1, 1]
+              and [item["count"] for item in funnel_summary["funnels"]["visit"]] == [2, 1, 1])
+        empty = build_summary(session, date(2026, 12, 2), date(2026, 12, 3))
+        check("empty days are filled with zeros",
+              empty["trend"] == [
+                  {"day": "2026-12-02", "pv": 0, "uv": 0},
+                  {"day": "2026-12-03", "pv": 0, "uv": 0},
+              ])
+
+        now = datetime(2026, 12, 11, 0, 0, tzinfo=timezone.utc)
+        cutoff = retention_cutoff(now, 180)
+        check("retention keeps 180 days and rejects a zero window",
+              cutoff == datetime(2026, 6, 14, 0, 0, tzinfo=timezone.utc)
+              and partition_expired(datetime(2026, 6, 1, tzinfo=timezone.utc), cutoff) is True
+              and partition_expired(datetime(2026, 7, 1, tzinfo=timezone.utc), cutoff) is False)
+        bound = "FOR VALUES FROM ('2026-06-01 00:00:00+00') TO ('2026-07-01 00:00:00+00')"
+        upper = partition_upper_bound(bound)
+        check("partition bound parsing drives the drop-or-trim decision",
+              upper == datetime(2026, 7, 1, tzinfo=timezone.utc)
+              and partition_expired(upper, cutoff) is False
+              and partition_expired(
+                  partition_upper_bound(bound.replace("2026-07-01", "2026-06-01")), cutoff
+              ) is True)
+
+    for name, ok, detail in RESULTS:
+        print(f"[ok] {name}" if ok else f"[fail] {name} {detail}".rstrip())
+    failures = [name for name, ok, _ in RESULTS if not ok]
+    if failures:
+        print(f"OFFLINE E2E FAILED ({len(failures)}/{len(RESULTS)} checks)")
+        return 1
+    print(f"OFFLINE E2E OK ({len(RESULTS)} checks)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

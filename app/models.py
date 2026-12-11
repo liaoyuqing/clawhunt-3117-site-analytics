@@ -1,20 +1,31 @@
-"""ORM models for collected events and daily aggregates."""
+"""ORM models for collected events and daily aggregates.
+
+The PostgreSQL-only column types are declared as dialect variants so the same
+metadata can be created on SQLite, which is what the offline end-to-end script
+uses.  Partitioning itself stays out of the ORM: it is created by the Alembic
+migration, so create_all() on SQLite yields a plain table.
+"""
 from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    JSON,
     Date,
     DateTime,
     Integer,
     PrimaryKeyConstraint,
     String,
     UniqueConstraint,
+    Uuid,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PgUUID
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+UUIDType = Uuid(as_uuid=True)
+JSONType = JSON().with_variant(JSONB(), "postgresql")
 
 
 class Base(DeclarativeBase):
@@ -29,21 +40,21 @@ class SiteAnalyticsEvent(Base):
         PrimaryKeyConstraint("id", "occurred_at", name="pk_site_analytics_event"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
-    site_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
     event_name: Mapped[str] = mapped_column(String(32), nullable=False)
     visitor_id: Mapped[str] = mapped_column(String(32), nullable=False)
     path: Mapped[str] = mapped_column(String(512), nullable=False, default="/")
     referrer_domain: Mapped[str | None] = mapped_column(String(255))
-    utm: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    utm: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
     device_type: Mapped[str] = mapped_column(String(16), nullable=False, default="other")
     step: Mapped[str | None] = mapped_column(String(8))
     field_name: Mapped[str | None] = mapped_column(String(32))
-    props: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    props: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    created_by: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -56,9 +67,9 @@ class SiteAnalyticsDaily(Base):
         UniqueConstraint("site_id", "day", name="uq_site_analytics_daily_site_day"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    org_id: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
-    site_id: Mapped[uuid.UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    id: Mapped[uuid.UUID] = mapped_column(UUIDType, primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDType, nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
     pv: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     uv: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -70,6 +81,6 @@ class SiteAnalyticsDaily(Base):
     join_step_3: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     join_submit: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    created_by: Mapped[uuid.UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUIDType)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

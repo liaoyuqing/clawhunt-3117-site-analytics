@@ -1,4 +1,10 @@
-"""Retention: drop whole monthly partitions past retention, else delete rows."""
+"""Retention: drop whole monthly partitions past retention, else delete rows.
+
+The cut-off decision is a pair of pure functions so it can be asserted without
+a PostgreSQL server: retention_cutoff() turns "now minus N days" into an
+instant, and partition_expired() says whether a partition upper bound is wholly
+older than that instant.
+"""
 from __future__ import annotations
 
 import re
@@ -9,11 +15,25 @@ from sqlalchemy.orm import Session
 
 PARTITION_PREFIX = "site_analytics_event_"
 DEFAULT_PARTITION = "site_analytics_event_default"
+DEFAULT_RETENTION_DAYS = 180
 _SAFE_NAME = re.compile(r"^site_analytics_event_[0-9_]+$")
 _UPPER_BOUND = re.compile(r"TO \('([^']+)'\)")
 
 
-def _partition_upper_bound(bound: str | None) -> datetime | None:
+def retention_cutoff(now: datetime, retention_days: int = DEFAULT_RETENTION_DAYS) -> datetime:
+    """Instant before which raw events are expired."""
+    if retention_days < 1:
+        raise ValueError("retention_days must be positive")
+    return now - timedelta(days=retention_days)
+
+
+def partition_expired(upper: datetime | None, cutoff: datetime) -> bool:
+    """True when the whole partition range ends at or before the cut-off."""
+    return upper is not None and upper <= cutoff
+
+
+def partition_upper_bound(bound: str | None) -> datetime | None:
+    """Parse the upper bound out of a pg_get_expr() partition range."""
     match = _UPPER_BOUND.search(bound or "")
     if not match:
         return None
@@ -42,14 +62,12 @@ def list_partitions(session: Session) -> list[tuple[str, str | None]]:
 def purge_old_events(
     session: Session,
     *,
-    retention_days: int = 180,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
     now: datetime | None = None,
 ) -> dict:
     """Drop partitions wholly older than the cutoff; trim the rest."""
-    if retention_days < 1:
-        raise ValueError("retention_days must be positive")
     now = now or datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=retention_days)
+    cutoff = retention_cutoff(now, retention_days)
     dropped: list[str] = []
     deleted = 0
     for name, bound in list_partitions(session):
@@ -60,8 +78,7 @@ def purge_old_events(
             )
             deleted += max(result.rowcount, 0)
             continue
-        upper = _partition_upper_bound(bound)
-        if upper is not None and upper <= cutoff:
+        if partition_expired(partition_upper_bound(bound), cutoff):
             session.execute(text(f'DROP TABLE IF EXISTS "{name}"'))
             dropped.append(name)
         else:

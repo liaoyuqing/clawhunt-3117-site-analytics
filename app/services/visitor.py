@@ -26,6 +26,16 @@ def mask(value: str) -> str:
 
 
 def _ttl_until_next_day(day: date, now: datetime | None = None) -> int:
+    """Seconds from now until the next UTC midnight of ``day``.
+
+    The day boundary is 00:00 UTC, never the site-local midnight: ``day`` is
+    always a UTC date (``datetime.now(timezone.utc).date()``), the Redis key
+    carries that same UTC date, and this TTL ends exactly at the next 00:00
+    UTC.  Key and TTL therefore share one boundary, so every request inside a
+    UTC day reads the same salt and the visitor id stays stable for that whole
+    day; the rotation happens only when the UTC date changes.  The 60 second
+    floor keeps a salt created at 23:59:59 from expiring immediately.
+    """
     now = now or datetime.now(timezone.utc)
     tomorrow = datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone.utc)
     return max(60, int((tomorrow - now).total_seconds()))
@@ -39,7 +49,11 @@ class SaltStore:
 
 
 class InMemorySaltStore(SaltStore):
-    """Deterministic store for tests; production uses RedisSaltStore."""
+    """Deterministic store for tests; production uses RedisSaltStore.
+
+    It mirrors the Redis contract: one value per UTC date, no expiry inside the
+    day, a different value for the next UTC date.
+    """
 
     def __init__(self) -> None:
         self._values: dict[date, str] = {}
@@ -57,8 +71,12 @@ class InMemorySaltStore(SaltStore):
 class RedisSaltStore(SaltStore):
     """Redis-backed salt with SET NX EX semantics.
 
-    Key: analytics:salt:{YYYY-MM-DD}.  The value is 32 hex characters and the
-    TTL ends at the next UTC midnight, so the salt rotates every day.
+    Key: analytics:salt:{YYYY-MM-DD} where the date is the UTC date.  The value
+    is 32 hex characters and the TTL is _ttl_until_next_day(), i.e. the exact
+    number of seconds to the next 00:00 UTC.  Key date and TTL use the same
+    boundary, so a salt is created once per UTC day, is never discarded before
+    that boundary, and rotates only when the UTC date changes.  Site-local time
+    zones do not move either boundary.
     """
 
     def __init__(self, client, prefix: str = "analytics:salt:") -> None:

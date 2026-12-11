@@ -27,6 +27,9 @@ TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `site-web/tests/track.test.ts` | DNT/GPC, whitelist, payload tests |
 | `tests/` | pytest suite against PostgreSQL 16 |
 | `scripts/offline_checks.py` | static checks without a database |
+| `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database |
+| `scripts/selftest.sh` / `scripts/selftest.ps1` | compose up, migrate, pytest, migrate down |
+| `docker-compose.yml` | disposable PostgreSQL 16 for the self test |
 | `docs/checks/` | captured test output used by the delivery report |
 
 ## Quick start
@@ -58,6 +61,21 @@ python scripts/offline_checks.py
 ```
 
 The test fixture refuses to run unless the database name contains `3117`.
+
+## One-command verification
+
+Three tiers, from no database at all to the full suite:
+
+| Command | Needs | What it proves |
+| --- | --- | --- |
+| `python scripts/offline_checks.py` | Python only | static invariants: migration SQL, column set, whitelist, privacy branches, PV/UV source |
+| `python scripts/offline_e2e.py` | Python only | end to end on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, retention helpers |
+| `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
+
+Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (N checks)`,
+`OFFLINE E2E OK (N checks)`) and exit non-zero on the first failure.  The self
+test honours an existing `TEST_DATABASE_URL` and skips the container, which is
+how it was validated here against PostgreSQL 16.
 
 ## Configuration
 
@@ -147,6 +165,17 @@ collector calls before inserting so a new month is created on demand.  Indexes:
 visit/join step counts.  `python -m app.cli aggregate --day YYYY-MM-DD` upserts
 it idempotently; schedule it after UTC midnight.
 
+| Metric | Counted from | Rule |
+| --- | --- | --- |
+| `pv` | `page_view` rows | one per page view |
+| `uv` | distinct `visitor_id` among `page_view` rows | visitors that produced no page view are not counted |
+| `visit_step_*`, `visit_submit` | `visit_step` rows | grouped by `step`, no PV/UV denominator |
+| `join_step_*`, `join_submit` | `join_step` rows | grouped by `step`, independent of the visit funnel |
+
+PV and UV share one source, so a day cannot report more unique visitors than
+page views.  `app/tasks/aggregate_daily.py::daily_metrics` and the summary query
+in `app/api/summary.py` apply the same `page_view` filter.
+
 Raw events are kept for 180 days.  `python -m app.cli purge --retention-days 180`
 drops a monthly partition when its whole range is older than the cutoff, and
 falls back to `DELETE` for the partition that straddles the cutoff.
@@ -208,8 +237,14 @@ rejected rather than treated as global access.
   network; it checks the migration SQL, model columns, whitelist, routes, salt
   code and the TypeScript privacy branches, then prints
   `OFFLINE CHECKS OK (N checks)`.
-- Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log` and
-  `docs/checks/offline-checks.log`.
+- `python scripts/offline_e2e.py` builds the schema with `Base.metadata.create_all`
+  on in-memory SQLite, feeds events through the real collector and aggregate
+  code, and asserts the whitelist drop, the `form_error` field-name-only rule,
+  the PV/UV source, both funnels, the visitor hash and the 17-column set.
+- Captured output lives in `docs/checks/pytest.log`, `docs/checks/vitest.log`,
+  `docs/checks/offline-checks.log`, `docs/checks/offline-e2e.log`,
+  `docs/checks/alembic.log`, `docs/checks/alembic-down.log` and
+  `docs/checks/selftest.log`.
 
 ## Known boundaries
 
@@ -217,6 +252,9 @@ rejected rather than treated as global access.
   Redis use).
 - The aggregate and purge commands are CLI entry points; the deployment scheduler
   (cron, systemd timer or a job runner) is outside this repository.
+- Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy
+  models can also be created on SQLite (that is what `offline_e2e.py` does);
+  `JSONB` and `uuid` are dialect variants in `app/models.py`.
 - The collector trusts the direct client address for the visitor hash and does
   not implement a proxy allowlist; this is intentional for the first-party site
   and documented so a reverse proxy deployment can add one.

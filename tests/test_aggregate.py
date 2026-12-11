@@ -34,6 +34,20 @@ def test_aggregate_day_counts(db_session):
     assert (row.join_step_1, row.join_step_2, row.join_step_3, row.join_submit) == (1, 1, 1, 1)
 
 
+def test_uv_counts_only_page_view_visitors(db_session):
+    add_event(db_session, visitor_id="a", occurred_at=NOON)
+    add_event(db_session, visitor_id="a", occurred_at=NOON, path="/pricing")
+    add_event(db_session, visitor_id="b", event_name="cta_click", occurred_at=NOON)
+    add_event(db_session, visitor_id="c", event_name="visit_step", step="1", occurred_at=NOON)
+    db_session.commit()
+    assert aggregate_day(db_session, DAY) == 1
+    row = db_session.execute(select(SiteAnalyticsDaily)).scalar_one()
+    assert row.pv == 2
+    assert row.uv == 1
+    assert row.visit_step_1 == 1
+    assert row.join_step_1 == 0
+
+
 def test_aggregate_is_idempotent(db_session):
     _seed(db_session)
     aggregate_day(db_session, DAY)

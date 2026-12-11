@@ -3,13 +3,23 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+import pytest
 from sqlalchemy import text
 
 from app.services.partitions import ensure_partition
-from app.tasks.purge_old_events import purge_old_events
+from app.tasks.purge_old_events import purge_old_events, retention_cutoff, partition_expired
 from support import add_event
 
 NOW = datetime(2026, 12, 11, 0, 0, tzinfo=timezone.utc)
+
+
+def test_retention_cutoff_is_180_days_and_rejects_zero():
+    cutoff = retention_cutoff(NOW, 180)
+    assert cutoff == datetime(2026, 6, 14, 0, 0, tzinfo=timezone.utc)
+    assert partition_expired(datetime(2026, 6, 1, tzinfo=timezone.utc), cutoff) is True
+    assert partition_expired(datetime(2026, 7, 1, tzinfo=timezone.utc), cutoff) is False
+    with pytest.raises(ValueError):
+        retention_cutoff(NOW, 0)
 
 
 def test_purge_drops_whole_partition_older_than_cutoff(db_session, engine):

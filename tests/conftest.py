@@ -44,7 +44,8 @@ def migrated(engine):
     get_settings.cache_clear()
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "alembic"))
-    config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL)
+    # configparser interpolation: a % in a password must be escaped
+    config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL.replace("%", "%%"))
     command.upgrade(config, "head")
     yield
 
