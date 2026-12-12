@@ -86,7 +86,7 @@ OFFLINE CHECKS OK (42 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-........................................................................ [ 62%]
-...........................................                              [100%]
-115 passed in 27.11s
-OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=115 passed)
+........................................................................ [ 60%]
+...............................................                          [100%]
+119 passed in 30.18s
+OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=119 passed)

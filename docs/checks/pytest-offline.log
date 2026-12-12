@@ -1,8 +1,8 @@
 COMMAND: python -m pytest -q -rA
 ENV: TEST_DATABASE_URL unset; SALT_AT_REST_KEY=<redacted>
 
-sssssssssssssss.........ss.....ssssss..sss..........sssssss..s........ss [ 62%]
-sss.........sssssssss......................                              [100%]
+sssssssssssssss.........ss.....ssssss..sss..........sssssss..s.......... [ 60%]
+sssssss.........sssssssss......................                          [100%]
 =================================== PASSES ====================================
 _________________ test_whitelist_rejects_before_origin_check __________________
 ------------------------------ Captured log call ------------------------------
@@ -10,7 +10,7 @@ WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
 WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
 _________________ test_allow_missing_origin_warns_at_startup __________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.main:main.py:25 CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
+WARNING  app.main:main.py:39 CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
 ___________________ test_envelope_key_is_not_the_daily_salt ___________________
 ------------------------------ Captured log call ------------------------------
 WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
@@ -89,6 +89,8 @@ PASSED tests/test_salt_cipher.py::test_previous_key_reads_and_is_rewrapped_with_
 PASSED tests/test_salt_cipher.py::test_both_keys_mismatch_regenerates_with_no_plaintext_and_returns_503
 PASSED tests/test_salt_cipher.py::test_override_mode_still_stores_ciphertext_only
 PASSED tests/test_salt_cipher.py::test_salt_regenerated_when_redis_lost
+PASSED tests/test_scheduler.py::test_scheduler_registers_daily_aggregation_job
+PASSED tests/test_scheduler.py::test_scheduler_disabled_by_env
 PASSED tests/test_secret_redaction.py::test_bare_hex_id_and_utm_content_are_preserved
 PASSED tests/test_secret_redaction.py::test_context_anchored_credentials_are_redacted
 PASSED tests/test_secret_redaction.py::test_secret_filter_redacts_message_and_traceback
@@ -151,6 +153,8 @@ SKIPPED [1] tests/test_request_guard.py:116: TEST_DATABASE_URL is not set; Postg
 SKIPPED [1] tests/test_request_guard.py:132: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_request_guard.py:139: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_request_guard.py:162: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_scheduler.py:36: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_scheduler.py:50: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_schema.py:30: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_schema.py:41: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_schema.py:53: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
@@ -165,4 +169,4 @@ SKIPPED [1] tests/test_summary.py:116: TEST_DATABASE_URL is not set; PostgreSQL 
 SKIPPED [1] tests/test_summary.py:125: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_summary.py:145: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_summary.py:179: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-67 passed, 48 skipped in 0.19s
+69 passed, 50 skipped in 1.93s

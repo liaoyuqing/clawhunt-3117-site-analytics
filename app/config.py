@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     registered_site_ids: str = ""
     allowed_origins: str = ""
     allow_missing_origin: bool = False
+    # APScheduler daily aggregate job; false for tests/operator-managed runs.
+    aggregation_enabled: bool = True
     analytics_retention_days: int = Field(default=180, ge=1, le=3650)
 
     collect_max_batch: int = Field(default=20, ge=1, le=100)

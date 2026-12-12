@@ -2,14 +2,28 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import collect, summary
+from app.api import aggregate, collect, summary
 from app.config import ConfigError, get_settings, require_salt_at_rest_key
 from app.logging_redaction import install_log_redaction
+from app.scheduler import build_scheduler
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scheduler = build_scheduler()
+    if scheduler.get_jobs():
+        scheduler.start()
+    try:
+        yield
+    finally:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
 
 
 def create_app() -> FastAPI:
@@ -26,9 +40,14 @@ def create_app() -> FastAPI:
             "CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts "
             "requests without Origin/Referer; local development only"
         )
-    app = FastAPI(title="Site analytics (self-hosted)", version="0.1.0")
+    app = FastAPI(
+        title="Site analytics (self-hosted)",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
     app.include_router(collect.router)
     app.include_router(summary.router)
+    app.include_router(aggregate.router)
 
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict[str, str]:

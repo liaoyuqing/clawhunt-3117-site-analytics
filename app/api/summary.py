@@ -3,9 +3,10 @@
 S2-IAM integration point: replace get_principal() with token introspection and
 scope resolution.  The stub reads X-User-Id / X-Roles / X-Sites headers.
 
-The endpoint reads site_analytics_daily only: the daily aggregate task is the
-single writer of PV, UV and the two funnel step counters.  A missing aggregate
-row therefore shows as zero; run `python -m app.cli aggregate --day ...` first.
+The endpoint reads site_analytics_daily only: the APScheduler daily job is the
+primary writer of PV, UV and the two funnel counters, with the admin catch-up
+endpoint and CLI as idempotent fallbacks.  A missing aggregate row shows zero
+until one of those runs.
 """
 from __future__ import annotations
 

@@ -2,8 +2,8 @@ COMMAND: python -m pytest -q -rA
 ENV: TEST_DATABASE_URL=postgresql+psycopg://.../site_analytics_test_3117c (password redacted); SALT_AT_REST_KEY=<redacted>
 PG16 server: PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
 
-........................................................................ [ 62%]
-...........................................                              [100%]
+........................................................................ [ 60%]
+...............................................                          [100%]
 =================================== PASSES ====================================
 __________________________ test_aggregate_day_counts __________________________
 ---------------------------- Captured stderr setup ----------------------------
@@ -83,7 +83,7 @@ _________________ test_allow_missing_origin_warns_at_startup __________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.main] CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
 ------------------------------ Captured log call ------------------------------
-WARNING  app.main:main.py:25 CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
+WARNING  app.main:main.py:39 CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
 ___________________ test_envelope_key_is_not_the_daily_salt ___________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
@@ -224,6 +224,10 @@ PASSED tests/test_salt_cipher.py::test_previous_key_reads_and_is_rewrapped_with_
 PASSED tests/test_salt_cipher.py::test_both_keys_mismatch_regenerates_with_no_plaintext_and_returns_503
 PASSED tests/test_salt_cipher.py::test_override_mode_still_stores_ciphertext_only
 PASSED tests/test_salt_cipher.py::test_salt_regenerated_when_redis_lost
+PASSED tests/test_scheduler.py::test_scheduler_registers_daily_aggregation_job
+PASSED tests/test_scheduler.py::test_scheduler_disabled_by_env
+PASSED tests/test_scheduler.py::test_aggregate_endpoint_is_idempotent
+PASSED tests/test_scheduler.py::test_aggregate_job_matches_cli_output
 PASSED tests/test_schema.py::test_event_column_set_is_exact
 PASSED tests/test_schema.py::test_visitor_id_column_is_uuid_compatible
 PASSED tests/test_schema.py::test_event_table_has_no_ip_or_user_agent_column
@@ -269,4 +273,4 @@ PASSED tests/test_visitor.py::test_redis_store_reuses_an_existing_envelope_witho
 PASSED tests/test_visitor.py::test_redis_unavailable_raises_instead_of_switching_salt
 PASSED tests/test_visitor.py::test_salt_is_runtime_redis_data_never_an_env_secret
 PASSED tests/test_visitor.py::test_mask_hides_the_raw_value
-115 passed in 28.50s
+119 passed in 34.60s

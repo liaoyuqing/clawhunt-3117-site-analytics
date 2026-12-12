@@ -16,6 +16,8 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | --- | --- |
 | `app/api/collect.py` | `POST /api/site/collect` event intake |
 | `app/api/summary.py` | admin summary endpoint and local IAM stub |
+| `app/api/aggregate.py` | admin catch-up endpoint for a missed daily aggregate |
+| `app/scheduler.py` | APScheduler daily aggregate job at 00:05 UTC |
 | `app/deps/iam_stub.py` | S2-IAM adapter seam: local stub by default, explicit 501 in remote mode |
 | `app/services/events.py` | whitelist, sanitisation, truncation |
 | `app/services/visitor.py` | SHA-256 visitor hash and Redis-backed daily salt |
@@ -106,22 +108,22 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 67 passed, 48 skipped without PostgreSQL
+python -m pytest -q          # 69 passed, 50 skipped without PostgreSQL
 cd site-web && npm test      # 10 passed
 ```
 
 The 44 skips are PostgreSQL-only cases; each skip reason is visible in the
 output.  With a dedicated PostgreSQL 16 database the same command reports
-`115 passed` (`docs/checks/pytest-pg16.log`).
+`119 passed` (`docs/checks/pytest-pg16.log`).
 
 The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=67 passed)` |
+| `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=69 passed)` |
 | `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=115 passed)` |
+| `TEST_DATABASE_URL=... SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=119 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
@@ -154,6 +156,7 @@ hard-coded.
 | `REGISTERED_SITE_IDS` | empty | comma-separated site ids the collector accepts via `X-Site-Id` |
 | `ALLOWED_ORIGINS` | empty | comma-separated `scheme://host[:port]` origins accepted in `Origin`/`Referer`; the hostnames also form the referrer allowlist; empty denies every presented origin and drops every stored referrer |
 | `ALLOW_MISSING_ORIGIN` | `false` | production must stay `false`; only explicit local-development opt-out for privacy extensions accepts requests with neither `Origin` nor `Referer`, and startup logs a WARN because CSRF protection is relaxed |
+| `AGGREGATION_ENABLED` | `true` | register the APScheduler `daily_aggregate` job at 00:05 UTC; set false for tests or operator-managed runs |
 | `ANALYTICS_RETENTION_DAYS` | `180` | raw event retention |
 | `COLLECT_MAX_BATCH` | `20` | maximum events accepted per request |
 | `COLLECT_MAX_BODY_BYTES` | `32768` | larger bodies are acknowledged and dropped |
@@ -317,8 +320,12 @@ real parent `relkind`, the partition children and a rejected `ip` insert; that
 PG16 run is captured in `docs/checks/pg-schema.log`.
 
 `site_analytics_daily` keeps one row per `(site_id, day)` with `pv`, `uv`, and the
-visit/join step counts.  `python -m app.cli aggregate --day YYYY-MM-DD` upserts
-it idempotently; schedule it after UTC midnight.  AC4 is not only asserted on
+visit/join step counts.  The APScheduler job `daily_aggregate` runs the same
+`aggregate_day` function at **00:05 UTC every day**; `AGGREGATION_ENABLED=false`
+disables registration for tests or operator-managed deployments.  The admin
+catch-up endpoint `POST /api/site-admin/aggregate?day=YYYY-MM-DD` requires the
+`admin` role and calls the same idempotent function; `python -m app.cli
+aggregate --day YYYY-MM-DD` remains the manual fallback.  AC4 is not only asserted on
 SQLite: `tests/test_sql_dialects.py` compiles the aggregate, trend and funnel
 statements with both dialects and asserts the same columns, predicates,
 aggregates and grouping; the same statements run under PostgreSQL 16 in the
@@ -334,7 +341,7 @@ pytest tier (`docs/checks/pytest-pg16.log`).  See `docs/sql-dialects.md`.
 PV and UV share one source, so a day cannot report more unique visitors than
 page views.  `app/tasks/aggregate_daily.py::daily_metrics` writes the daily row;
 `app/api/summary.py` reads that row only.  The summary never scans raw events,
-so run `python -m app.cli aggregate --day YYYY-MM-DD` before querying; a missing
+so the scheduler or the catch-up endpoint must run before querying; a missing
 row is reported as zero until the aggregate runs.
 
 Raw events are kept for 180 days.  `python -m app.cli purge --retention-days 180`
@@ -394,7 +401,7 @@ input returns `422`; a missing user `401`; a missing role or site scope `403`.
 Empty days are included with zeros so a chart has a regular x-axis.  The query
 reads `site_analytics_daily` only (trend and both funnels), so it is consistent
 with the aggregate by construction.  A day without an aggregate row is zero;
-an aggregate run (`python -m app.cli aggregate --day YYYY-MM-DD`) must happen first.
+the scheduler, catch-up endpoint or manual CLI must run first.
 
 ## Dependencies and S2-IAM integration points
 
@@ -436,14 +443,14 @@ for local review and integration tests only.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-  it exits 0 with `67 passed, 48 skipped`; the 48 skips are the PostgreSQL-only
+   it exits 0 with `69 passed, 50 skipped`; the 50 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
-  database it reports `115 passed` (`docs/checks/pytest-pg16.log`).
+  database it reports `119 passed` (`docs/checks/pytest-pg16.log`).
 - `SALT_AT_REST_KEY=<key> python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py` and `offline_e2e.py`; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=67 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=69 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
 - `python scripts/offline_checks.py` (42 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
@@ -490,7 +497,8 @@ for local review and integration tests only.
   flag, timestamp and operator before the DROP.  The audit table is retained for
   three years and never touched by the 180-day event purge.  `--dry-run` writes
   audit rows only.
-- The aggregate and purge commands are CLI entry points; the deployment's own
+- The daily aggregate is scheduled by APScheduler (00:05 UTC) and can be
+  retried by the admin endpoint or CLI; purge remains a CLI entry point. The deployment's own
   automation or operator runs them, outside this repository.
 - Monthly partitioning exists only in the Alembic migration, so the SQLAlchemy
   models can also be created on SQLite (that is what `offline_e2e.py` does);
