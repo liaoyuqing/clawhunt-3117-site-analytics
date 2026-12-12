@@ -32,7 +32,11 @@ CREATE TABLE site_analytics_event (
     created_by UUID,
     updated_at TIMESTAMPTZ,
     deleted_at TIMESTAMPTZ,
-    CONSTRAINT pk_site_analytics_event PRIMARY KEY (id, occurred_at)
+    CONSTRAINT pk_site_analytics_event PRIMARY KEY (id, occurred_at),
+    CONSTRAINT ck_site_analytics_event_props_keys CHECK (
+        props = '{}'::jsonb
+        OR (props ? 'field_name' AND (props - 'field_name') = '{}'::jsonb)
+    )
 ) PARTITION BY RANGE (occurred_at)
 """
 

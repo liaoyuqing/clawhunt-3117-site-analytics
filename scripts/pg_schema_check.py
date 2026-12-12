@@ -77,6 +77,13 @@ def main() -> int:
         visitor_length = 36
     print(f"VISITOR_ID_TYPE={visitor_type}")
     print(f"VISITOR_ID_LENGTH={visitor_length}")
+    with engine.connect() as conn:
+        props_check = conn.execute(text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'ck_site_analytics_event_props_keys' "
+            "AND conrelid = 'site_analytics_event'::regclass"
+        )).scalar_one_or_none()
+    print("PROPS_CHECK=" + (props_check or "missing"))
     ok = (
         len(columns) == 17
         and set(columns) == EXPECTED_COLUMNS
@@ -86,6 +93,8 @@ def main() -> int:
         and all(PARTITION_NAME.match(name) for name in partitions)
         and visitor_type == "uuid"
         and visitor_length == 36
+        and props_check is not None
+        and "field_name" in props_check
         and audit_columns == [
             "id", "partition_name", "rows_in_partition", "mode", "dry_run",
             "executed_at", "executed_by",

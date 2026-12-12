@@ -183,11 +183,12 @@ def derive_daily_salt(day: date, key: bytes | None = None) -> str:
     same UTC day; no Redis read is required for correctness.
     """
     material = key if key is not None else require_salt_at_rest_key()
+    epoch = get_settings().visitor_salt_epoch
     return HKDF(
         algorithm=hashes.SHA256(),
         length=SALT_BYTES,
         salt=SALT_KDF_SALT,
-        info=day.isoformat().encode("ascii"),
+        info=f"{epoch}:{day.isoformat()}".encode("ascii"),
     ).derive(material).hex()
 
 

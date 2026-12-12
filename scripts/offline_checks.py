@@ -96,7 +96,10 @@ def main() -> int:
     )
     check(
         "form_error keeps only an allowlisted field name",
-        "FORM_FIELDS" in events and "props = {}" in events and "field_name" in events,
+        "FORM_FIELDS" in events
+        and "PROPS_KEYS" in events
+        and "PropsError" in events
+        and "{\"field_name\": field}" in events,
     )
     check(
         "collect route enforces DNT and Sec-GPC server-side",

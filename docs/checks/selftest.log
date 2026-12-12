@@ -3,13 +3,14 @@
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 [3/4] pytest (needs PostgreSQL 16)
-........................................................................ [ 47%]
-........................................................................ [ 95%]
-.......                                                                  [100%]
-151 passed in 35.72s
+........................................................................ [ 46%]
+........................................................................ [ 92%]
+............                                                             [100%]
+156 passed in 38.95s
 [4/4] alembic downgrade base
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 20261212_0005 -> 20261212_0004, Close the props JSONB schema with a CHECK constraint
 INFO  [alembic.runtime.migration] Running downgrade 20261212_0004 -> 20261212_0003, Store visitor_id as a UUID (128-bit SHA-256 prefix)
 INFO  [alembic.runtime.migration] Running downgrade 20261212_0003 -> 20261212_0002, Store the full SHA-256 visitor id (64 hex characters)
 INFO  [alembic.runtime.migration] Running downgrade 20261212_0002 -> 20261211_0001, Retention audit table, independent of the 180-day event retention

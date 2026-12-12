@@ -198,11 +198,12 @@ def main() -> int:
 
         error = store(
             session, SITE_PROBE, "192.0.2.6", "Browser/F",
-            {"event": "form_error", "props": {"field": "phone", "value": "13800000000"}},
+            {"event": "form_error", "props": {"field": "phone"}},
             at=PROBE_AT,
         )
         check("form_error stores the field name and never the field value",
-              error is not None and error.field_name == "phone" and error.props == {}
+              error is not None and error.field_name == "phone"
+              and error.props == {"field_name": "phone"}
               and "13800000000" not in str(error.props))
 
         clean = store(

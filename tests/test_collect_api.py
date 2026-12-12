@@ -77,7 +77,7 @@ def test_form_error_keeps_field_name_and_drops_value(client, engine):
         "/api/site/collect",
         json={
             "event": "form_error",
-            "props": {"field": "phone", "value": "13800000000", "note": "raw text"},
+            "props": {"field": "phone"},
         },
         headers=ORIGIN,
     )
@@ -85,7 +85,7 @@ def test_form_error_keeps_field_name_and_drops_value(client, engine):
     row = _row(engine)
     assert row.event_name == "form_error"
     assert row.field_name == "phone"
-    assert row.props == {}
+    assert row.props == {"field_name": "phone"}
     assert "13800000000" not in str(row.props)
 
 
@@ -96,7 +96,18 @@ def test_form_error_with_unknown_field_is_dropped(client, engine):
         json={"event": "form_error", "props": {"field": "not-a-form-field", "value": "x"}},
         headers=ORIGIN,
     )
-    assert response.status_code == 400
+    assert response.status_code == 422
+    assert _count(engine) == before
+
+
+def test_form_error_with_extra_props_key_is_rejected(client, engine):
+    before = _count(engine)
+    response = client.post(
+        "/api/site/collect",
+        json={"event": "form_error", "props": {"field": "phone", "password": "secret"}},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 422
     assert _count(engine) == before
 
 

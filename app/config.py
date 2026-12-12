@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     app_name: str = "site-analytics"
     app_env: str = "production"
+    visitor_salt_epoch: str = "1"
     database_url: str = "postgresql+psycopg://postgres@localhost:5432/site_analytics"
     redis_url: str = "redis://localhost:6379/0"
     # Required: the AES-256-GCM key that envelope-encrypts the daily salts in

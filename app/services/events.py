@@ -128,11 +128,25 @@ def clean_device(value: object) -> str:
     return text if text in DEVICE_TYPES else "other"
 
 
+class PropsError(ValueError):
+    """A props object contains a key or value outside the closed schema."""
+
+
+PROPS_KEYS = {
+    "page_view": frozenset(),
+    "cta_click": frozenset({"cta", "label"}),
+    "visit_step": frozenset({"step"}),
+    "join_step": frozenset({"step"}),
+    "form_error": frozenset({"field", "field_name"}),
+}
+
+
 def clean_props(event_name: str, props: object) -> dict[str, str]:
-    data = props if isinstance(props, dict) else {}
-    if event_name == "cta_click":
-        text = truncate(data.get("cta", data.get("label")), MAX_PROP).strip()
-        return {"cta": text} if text else {}
+    """Only form_error has a stored prop, and it is the field name only."""
+    if event_name == "form_error":
+        data = props if isinstance(props, dict) else {}
+        field = truncate(data.get("field_name"), 32).lower()
+        return {"field_name": field} if field else {}
     return {}
 
 
@@ -151,6 +165,9 @@ def validate_whitelisted_event(payload: object) -> tuple[str, str | None, str | 
         return None
     raw_props = payload.get("props")
     props = raw_props if isinstance(raw_props, dict) else {}
+    unknown = set(props) - PROPS_KEYS.get(name, frozenset())
+    if unknown:
+        raise PropsError("unsupported props keys: " + ",".join(sorted(unknown)))
     step: str | None = None
     field_name: str | None = None
     if name == "visit_step":
@@ -162,10 +179,10 @@ def validate_whitelisted_event(payload: object) -> tuple[str, str | None, str | 
         if step not in JOIN_STEPS:
             return None
     elif name == "form_error":
-        field_name = truncate(props.get("field"), 32).lower()
+        field_name = truncate(props.get("field", props.get("field_name")), 32).lower()
         if field_name not in FORM_FIELDS:
-            return None
-        props = {}
+            raise PropsError("field is not in the form field whitelist")
+        props = {"field_name": field_name}
     return name, step, field_name, clean_props(name, props)
 
 

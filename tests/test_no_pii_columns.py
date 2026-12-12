@@ -44,6 +44,13 @@ def test_visitor_id_ddl_and_pg_type_are_uuid():
     assert "UUID" in type(impl).__name__.upper()
 
 
+def test_props_check_constraint_is_declared():
+    source = MIGRATION.read_text(encoding="utf-8")
+    assert "ck_site_analytics_event_props_keys" in source
+    assert "props ? 'field_name'" in source
+    assert "(props - 'field_name') = '{}'::jsonb" in source
+
+
 def test_pg_schema_has_the_same_no_pii_columns():
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
