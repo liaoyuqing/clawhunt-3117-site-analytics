@@ -117,9 +117,9 @@ PARTITIONS=site_analytics_event_202611,site_analytics_event_202612,site_analytic
 [ok] monthly ranges are contiguous: no gap and no overlap
 PARTITION RANGES: closed_open=1 contiguous=1 first=2026-11-01 last_end=2027-11-01
 PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=5)
-sssss.ssssssssssssss...........ss.....s....sssssssss.................... [ 38%]
-.....ssssss..sss..........ssssssss..s..........sssssss.........sssssssss [ 77%]
-.........................................                                [100%]
-120 passed, 65 skipped in 2.34s
+sssss.ssssssssssssss...........ss.....s....sssssssss.................... [ 37%]
+..............ssssss..sss..........ssssssss..s..........sssssss......... [ 74%]
+sssssssss.........................................                       [100%]
+129 passed, 65 skipped in 2.58s
 PG-ONLY INTEGRATION TESTS: 65 (require PostgreSQL 16; decision logic covered offline by 7 tests)
-OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=120 passed)
+OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=129 passed)
