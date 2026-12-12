@@ -19,7 +19,7 @@ CREATE TABLE site_analytics_event (
     org_id UUID,
     site_id UUID NOT NULL,
     event_name VARCHAR(32) NOT NULL,
-    visitor_id CHAR(32) NOT NULL,
+    visitor_id UUID NOT NULL,
     path VARCHAR(512) NOT NULL DEFAULT '/',
     referrer_domain VARCHAR(255),
     utm JSONB NOT NULL DEFAULT '{}'::jsonb,

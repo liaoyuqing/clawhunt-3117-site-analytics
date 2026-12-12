@@ -7,7 +7,7 @@ Run against a dedicated database whose name contains 3117:
     python scripts/pg_schema_check.py
 
 Exit 0 only when the migrated event table has exactly 17 columns, no IP/UA
-column, a 64-character visitor_id, a partitioned parent with YYYYMM monthly
+column, a UUID visitor_id, a partitioned parent with YYYYMM monthly
 children, the seven-column purge audit table exists, and an insert that names an
 IP column is rejected by PostgreSQL.
 """

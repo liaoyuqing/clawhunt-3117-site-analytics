@@ -88,9 +88,9 @@ OFFLINE CHECKS OK (42 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-sssss.ssssssssssss.sssss..........ss.....s..s.......sssss..sss.......... [ 48%]
-sssssss..s..........sssssss.........sssssssss........................... [ 96%]
-......                                                                   [100%]
-92 passed, 58 skipped in 0.42s
+sssss.ssssssssssss.sssss..........ss.....s...s.......sssss..sss......... [ 47%]
+.sssssss..s..........sssssss.........sssssssss.......................... [ 95%]
+.......                                                                  [100%]
+93 passed, 58 skipped in 0.30s
 PG-ONLY INTEGRATION TESTS: 58 (require PostgreSQL 16; decision logic covered offline by 7 tests)
-OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=92 passed)
+OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=93 passed)

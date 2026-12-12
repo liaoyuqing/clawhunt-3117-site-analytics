@@ -17,7 +17,7 @@ depends_on = None
 def upgrade() -> None:
     op.execute(
         "ALTER TABLE site_analytics_event "
-        "ALTER COLUMN visitor_id TYPE CHAR(64)"
+        "ALTER COLUMN visitor_id TYPE CHAR(64) USING visitor_id::text"
     )
 
 

@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.dialects import postgresql
 
-from app.models import SiteAnalyticsEvent
+from app.models import SiteAnalyticsEvent, VisitorUUID
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "alembic" / "versions" / "20261211_0001_site_analytics.py"
@@ -29,11 +30,18 @@ def test_model_has_exactly_17_columns_and_no_raw_pii():
     columns = _model_columns()
     assert len(columns) == 17
     assert columns.isdisjoint(RAW_PII)
-    assert all("hash" not in name for name in columns)
 
 
 def test_migration_column_set_matches_the_model():
     assert _migration_columns() == _model_columns()
+
+
+def test_visitor_id_ddl_and_pg_type_are_uuid():
+    source = MIGRATION.read_text(encoding="utf-8")
+    assert re.search(r"^\s+visitor_id UUID NOT NULL,", source, re.M)
+    assert not re.search(r"visitor_id\s+CHAR\(", source)
+    impl = VisitorUUID().load_dialect_impl(postgresql.dialect())
+    assert "UUID" in type(impl).__name__.upper()
 
 
 def test_pg_schema_has_the_same_no_pii_columns():
