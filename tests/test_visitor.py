@@ -119,6 +119,20 @@ def test_visitor_id_changes_daily_salt():
     assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-b") != base
 
 
+def test_visitor_id_differs_across_days_for_same_ip_ua():
+    first = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "2026-12-01")
+    second = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "2026-12-02")
+    assert first != second
+
+
+def test_salt_is_random_256_bit():
+    first = InMemorySaltStore().get_or_create()
+    second = InMemorySaltStore().get_or_create()
+    assert len(first) == 64
+    assert len(bytes.fromhex(first)) == 32
+    assert first != second
+
+
 def test_in_memory_store_reuses_one_salt_per_utc_day():
     now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     store = InMemorySaltStore(lambda: now)
