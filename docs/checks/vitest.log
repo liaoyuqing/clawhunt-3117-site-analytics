@@ -3,11 +3,12 @@
 > vitest run
 
 
- RUN  v2.1.9 ./site-web
+ RUN  v2.1.9 E:/AI接单/Clawhunt/delivery/work/3117/repo-r9/site-web
 
- ✓ tests/track.test.ts (10 tests) 71ms
+ ✓ tests/track.test.ts (10 tests) 57ms
 
  Test Files  1 passed (1)
       Tests  10 passed (10)
-   Start at  09:19:22
-   Duration  6.62s (transform 77ms, setup 0ms, collect 83ms, tests 71ms, environment 1.17s, prepare 175ms)
+   Start at  10:50:20
+   Duration  5.64s (transform 72ms, setup 0ms, collect 72ms, tests 57ms, environment 889ms, prepare 161ms)
+

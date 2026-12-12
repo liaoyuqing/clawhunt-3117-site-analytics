@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import ipaddress
 import logging
 import os
@@ -144,20 +145,24 @@ def _component_hashes(ip_value: str, ua_value: str) -> tuple[str, str]:
 
 
 def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
-    """SHA-256(IP hash + UA hash + daily salt).
+    """HMAC-SHA256(key=daily salt, msg=IP hash + UA hash).
 
     Each component is hashed separately with SHA-256, the two 64-character
-    hexadecimal digests are concatenated with the daily salt, and the combined
-    string is hashed again with SHA-256.  This is a plain one-way hash: the
-    platform requirement is an IP hash, a UA hash and the daily salt.
+    hexadecimal digests are concatenated and used as the HMAC message, keyed
+    by the daily salt.  This meets the IP-hash, UA-hash and daily-salt
+    requirement without the rainbow-table weakness of a plain hash.
     The raw IP and user agent live only in this call frame; neither is stored
     or logged.  The first 16 bytes (128 bits) of the final digest become a
     standard UUID string, matching the UUID event column.
     """
     ip_value, ua_value = normalize_input(ip_value, ua_value)
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
-    material = ip_hash + ua_hash + salt_value
-    digest = hashlib.sha256(material.encode("utf-8")).digest()[:16]
+    material = ip_hash + ua_hash
+    digest = hmac.new(
+        salt_value.encode("utf-8"),
+        material.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()[:16]
     return str(uuid.UUID(bytes=digest))
 
 

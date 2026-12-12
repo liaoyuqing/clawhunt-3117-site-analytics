@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import inspect
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -83,14 +84,21 @@ def test_visitor_id_is_a_uuid():
     assert str(parsed) == value
 
 
-def test_visitor_id_is_128_bit_hash():
+def test_visitor_id_is_hmac_sha256_keyed_by_daily_salt():
     ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
-    digest = hashlib.sha256(
-        (ip_hash + ua_hash + "salt-a").encode("utf-8")
+    digest = hmac.new(
+        b"salt-a", (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
     ).digest()[:16]
     expected = str(uuid.UUID(bytes=digest))
-    assert visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") == expected
+    actual = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    assert hmac.compare_digest(actual, expected)
     assert len(uuid.UUID(expected).bytes) == 16
+
+
+def test_visitor_id_requires_the_salt():
+    first = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
+    second = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-b")
+    assert first != second
 
 
 def test_visitor_id_stable_and_changes_per_component():
