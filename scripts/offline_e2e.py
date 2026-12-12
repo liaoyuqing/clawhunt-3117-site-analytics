@@ -43,10 +43,10 @@ from app.logging_redaction import RedactClientAddresses  # noqa: E402
 from app.models import Base, SiteAnalyticsDaily, SiteAnalyticsEvent  # noqa: E402
 from app.services.privacy import privacy_opt_out  # noqa: E402
 from app.services.events import (  # noqa: E402
-    clean_path,
     clean_utm,
     normalize_event,
     referrer_domain,
+    sanitize_path,
 )
 from app.services.request_guard import (  # noqa: E402
     UnregisteredSite,
@@ -222,7 +222,10 @@ def main() -> int:
               and clean.utm == {"source": "news"} and clean.device_type == "tablet",
               f"{clean.path} {clean.referrer_domain} {clean.utm} {clean.device_type}")
         check("query strings never reach the path column",
-              clean_path("/a?b=1") == "/a" and clean_path("") == "/")
+              sanitize_path("/a?b=1") == "/a"
+              and sanitize_path("?token=SECRET") == "/"
+              and sanitize_path("") is None
+              and sanitize_path("relative/path") is None)
         check("referrer keeps only the hostname, not userinfo, port or query",
               referrer_domain("https://user:pw@news.example.com:8443/a?b=1#x")
               == "news.example.com"

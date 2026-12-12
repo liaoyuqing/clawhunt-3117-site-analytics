@@ -39,5 +39,7 @@
 [ok] daily salt is deterministic for a key and day, 32 bytes
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
+[ok] PostgreSQL-only DDL is compiled offline with the real dialect
+[ok] collector path keeps only the pathname and rejects non-absolute values
 [ok] offline entrypoint and PG skip path are present
-OFFLINE CHECKS OK (42 checks)
+OFFLINE CHECKS OK (44 checks)

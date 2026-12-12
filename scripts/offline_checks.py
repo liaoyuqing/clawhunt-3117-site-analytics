@@ -410,6 +410,28 @@ def main() -> int:
         and second["drop"] == [],
         str(plan),
     )
+    pgddl_script = read("scripts/verify_pg_ddl.py")
+    check(
+        "PostgreSQL-only DDL is compiled offline with the real dialect",
+        "postgresql.dialect()" in pgddl_script
+        and "PARTITION BY RANGE (occurred_at)" in pgddl_script
+        and "ck_site_analytics_event_props_keys" in pgddl_script
+        and "PG DDL OK" in pgddl_script
+        and "verify_pg_ddl.py" in read("scripts/verify_offline.py"),
+        "scripts/verify_pg_ddl.py",
+    )
+    check(
+        "collector path keeps only the pathname and rejects non-absolute values",
+        "def sanitize_path(" in events
+        and "urlsplit(value)" in events
+        and "class PathError" in events
+        and "except PathError" in collect
+        and "status_code=422" in collect
+        and "sanitize_path(" in read("scripts/offline_e2e.py")
+        and "query strings never reach the path column" in read("scripts/offline_e2e.py"),
+        "app/services/events.py sanitize_path",
+    )
+
     check(
         "offline entrypoint and PG skip path are present",
         "OFFLINE VERIFY OK" in read("scripts/verify_offline.py")

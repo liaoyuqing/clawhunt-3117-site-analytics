@@ -23,10 +23,10 @@ Only the dialect changes; there is no second hand-written SQL path.
 
 The same three statements are executed for real by:
 
-- `scripts/offline_e2e.py` on SQLite (43 checks, including the daily-row equals
+- `scripts/offline_e2e.py` on SQLite (44 checks, including the daily-row equals
   summary assertion and the fabricated-partition retention plan);
 - `pytest -q` with `TEST_DATABASE_URL` pointing at a dedicated PostgreSQL 16
-database (156 passed on the captured run), including the partition, purge and
+database (159 passed on the captured run), including the partition, purge and
   summary tests;
 - `python scripts/verify_offline.py` in `MODE=postgres`, which runs both offline
   scripts and the full pytest suite and prints the real passed count.

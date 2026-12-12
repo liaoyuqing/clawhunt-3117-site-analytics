@@ -37,21 +37,22 @@ logged in plaintext.
 Standard tests (pytest is installed by `requirements.txt`):
 
 ```bash
-python -m pytest -q          # 96 passed, 60 skipped without PostgreSQL
-cd site-web && npm test      # 10 passed
+python -m pytest -q          # 115 passed, 62 skipped without PostgreSQL
+cd site-web && npm test      # 11 passed
 ```
 
-The 50 skips are PostgreSQL-only cases; each skip reason is visible.  The
+The 62 skips are PostgreSQL-only cases; each skip reason is visible.  The
 optional convenience wrapper generates an ephemeral key when none is set:
 
 ```bash
 python scripts/verify_offline.py
 # OFFLINE VERIFY MODE=sqlite
-# OFFLINE CHECKS OK (42 checks)
+# OFFLINE CHECKS OK (44 checks)
 # OFFLINE E2E OK (44 checks)
-# OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=44, pytest=96 passed)
+# PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=3)
+# OFFLINE VERIFY OK (mode=sqlite, checks=44, e2e=44, pgddl=1, pytest=115 passed)
 ```
 
 Set `TEST_DATABASE_URL` to a dedicated PostgreSQL 16 database whose name
 contains `3117` to run the same command in `MODE=postgres`; the same pytest
-suite then reports `156 passed`.
+suite then reports `159 passed` in the recorded log (`docs/checks/pytest-pg16.log`).

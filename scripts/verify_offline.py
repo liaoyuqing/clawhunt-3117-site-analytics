@@ -2,9 +2,12 @@
 """Optional convenience entry point for the acceptance checks.
 
 The standard reproduction path is ``python -m pytest -q`` (plus ``npm test``
-in ``site-web``).  This script only chains that standard pytest run with
-``scripts/offline_checks.py`` and ``scripts/offline_e2e.py``; it is not a
-separate acceptance framework.
+in ``site-web``).  This script chains that standard pytest run with
+``scripts/offline_checks.py``, ``scripts/offline_e2e.py`` and
+``scripts/verify_pg_ddl.py``; it is not a separate acceptance framework.
+The PG-DDL tier compiles the JSONB/UUID/RANGE-partition DDL with the
+PostgreSQL dialect, so the default SQLite run still exercises the PG-only
+schema code paths.
 
     python scripts/verify_offline.py
 
@@ -25,6 +28,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("offline_checks.py", "offline_e2e.py")
 COUNT = re.compile(r"OFFLINE (?:CHECKS|E2E) OK \((\d+) checks\)")
+PG_DDL = re.compile(
+    r"PG DDL OK \(tables=(\d+), jsonb=(\d+), uuid=(\d+), partitions=(\d+), checks=(\d+)\)"
+)
 PASSED = re.compile(r"(\d+) passed")
 SKIPPED = re.compile(r"(\d+) skipped")
 OFFLINE_DECISION_TESTS = 7
@@ -73,6 +79,14 @@ def _run() -> int:
             return fail(outputs, f"{name} printed no count")
         counts.append(int(matches[0]))
 
+    pgddl = run([sys.executable, str(ROOT / "scripts" / "verify_pg_ddl.py")], env)
+    outputs.append(pgddl.stdout)
+    if pgddl.returncode != 0:
+        outputs.append(pgddl.stderr)
+        return fail(outputs, f"verify_pg_ddl.py exit {pgddl.returncode}")
+    if len(PG_DDL.findall(pgddl.stdout)) != 1:
+        return fail(outputs, "verify_pg_ddl.py printed no summary")
+
     result = run([sys.executable, "-m", "pytest", "-q"], env)
     outputs.append(result.stdout)
     outputs.append(result.stderr)
@@ -97,7 +111,10 @@ def _run() -> int:
             "(require PostgreSQL 16; decision logic covered offline by "
             f"{OFFLINE_DECISION_TESTS} tests)"
         )
-    print(f"OFFLINE VERIFY OK (mode={mode}, checks={counts[0]}, e2e={counts[1]}{pytest_passed})")
+    print(
+        f"OFFLINE VERIFY OK (mode={mode}, checks={counts[0]}, e2e={counts[1]}, "
+        f"pgddl=1{pytest_passed})"
+    )
     return 0
 
 

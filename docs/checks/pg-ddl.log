@@ -1,0 +1,19 @@
+PG DDL MODE=offline (no database connection)
+[ok] two ORM tables compiled with the postgresql dialect
+JSONB tables=1 UUID tables=2
+[ok] site_analytics_daily has no JSONB column
+[ok] both tables use UUID columns
+[ok] visitor_id compiles to PostgreSQL UUID
+[ok] props and utm compile to PostgreSQL JSONB
+[ok] migration text declares the event parent, one child and the daily table
+[ok] event table is PARTITION BY RANGE (occurred_at)
+[ok] migration exposes the partitioned event DDL as a module constant
+[ok] event columns and types match between ORM and migration (model=17, migration=17)
+[ok] daily columns and types match between ORM and migration (model=17, migration=17)
+[ok] props CHECK constraint is identical in 0001 and 0005
+[ok] daily unique key covers (site_id, day) in both layers
+[ok] event primary key includes the partition key occurred_at
+CONSTRAINT CHECKS: props_check=1 unique_daily=1 partitioned_pk=1
+[ok] twelve monthly partition statements match the migration format
+PARTITIONS=site_analytics_event_202611,site_analytics_event_202612,site_analytics_event_202701,site_analytics_event_202702,site_analytics_event_202703,site_analytics_event_202704,site_analytics_event_202705,site_analytics_event_202706,site_analytics_event_202707,site_analytics_event_202708,site_analytics_event_202709,site_analytics_event_202710
+PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=3)

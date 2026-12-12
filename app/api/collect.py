@@ -13,7 +13,12 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db import get_session
 from app.deps.iam_stub import resolve_context
-from app.services.events import PropsError, normalize_event, validate_whitelisted_event
+from app.services.events import (
+    PathError,
+    PropsError,
+    normalize_event,
+    validate_whitelisted_event,
+)
 from app.services.privacy import privacy_opt_out
 from app.services.partitions import ensure_partition
 from app.services.request_guard import (
@@ -100,6 +105,9 @@ def collect_events(
             shape = validate_whitelisted_event(item)
         except PropsError as exc:
             logger.warning("collect rejected props: %s", exc)
+            return Response(status_code=422)
+        except PathError as exc:
+            logger.warning("collect rejected path: %s", exc)
             return Response(status_code=422)
         if shape is None:
             logger.warning("collect rejected a non-whitelisted event")

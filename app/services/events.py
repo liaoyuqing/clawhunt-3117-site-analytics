@@ -52,11 +52,32 @@ def truncate(value: object, limit: int) -> str:
     return text[:limit]
 
 
-def clean_path(value: object) -> str:
-    parsed = urlsplit(truncate(value, MAX_PATH * 2))
-    path = parsed.path or "/"
+class PathError(ValueError):
+    """An event path is not an absolute pathname."""
+
+
+def sanitize_path(value: object) -> str | None:
+    """Reduce a browser path to its pathname; never store query or fragment.
+
+    urlsplit separates the query string and fragment *without* decoding the
+    remaining percent escapes, so /a?token=... becomes /a and a secret in the
+    query string can never reach site_analytics_event.path.  Empty strings,
+    absolute URLs and values that do not start with / are rejected (None);
+    the collector answers 422 for those.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    if _has_control(value):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme or parts.netloc:
+        return None
+    path = parts.path or "/"
     if not path.startswith("/"):
-        path = "/" + path
+        return None
     return path[:MAX_PATH]
 
 
@@ -163,6 +184,8 @@ def validate_whitelisted_event(payload: object) -> tuple[str, str | None, str | 
     name = truncate(payload.get("event"), 64)
     if name not in TRACK_EVENTS:
         return None
+    if payload.get("path") is not None and sanitize_path(payload.get("path")) is None:
+        raise PathError("path must be an absolute pathname without a query string")
     raw_props = payload.get("props")
     props = raw_props if isinstance(raw_props, dict) else {}
     unknown = set(props) - PROPS_KEYS.get(name, frozenset())
@@ -209,7 +232,7 @@ def normalize_event(
         org_id=org_id,
         event_name=name,
         visitor_id=visitor,
-        path=clean_path(payload.get("path")),
+        path=sanitize_path(payload.get("path")) or "/",
         referrer_domain=domain,
         utm=clean_utm(payload.get("utm"), dropped),
         device_type=clean_device(payload.get("device")),

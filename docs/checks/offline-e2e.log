@@ -1,4 +1,3 @@
-daily salt was absent from Redis; generated a new one date=2026-12-01
 [ok] SQLite quick check excludes the implicit rowid column
 [ok] event table exposes exactly the 17 documented columns
 [ok] event table has no raw IP or full user-agent column
@@ -44,3 +43,4 @@ daily salt was absent from Redis; generated a new one date=2026-12-01
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (44 checks)
+daily salt was absent from Redis; generated a new one date=2026-12-01
