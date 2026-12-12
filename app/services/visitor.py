@@ -52,15 +52,25 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.config import ConfigError, Settings, get_settings, resolve_salt_keys, salt_key_id
+from app.config import (
+    ConfigError,
+    Settings,
+    get_settings,
+    require_salt_at_rest_key,
+    resolve_salt_keys,
+    salt_key_id,
+)
 
 SALT_KEY_PREFIX = "site:analytics:salt:"
 SALT_BYTES = 32
 SALT_CIPHER_PREFIX = "v1:"
 SALT_CIPHER_AAD = b"site-analytics-visitor-salt-v1"
 SALT_NONCE_BYTES = 12
+SALT_KDF_SALT = b"site-analytics/visitor-salt"
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +174,35 @@ def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
         hashlib.sha256,
     ).digest()[:16]
     return str(uuid.UUID(bytes=digest))
+
+
+def derive_daily_salt(day: date, key: bytes | None = None) -> str:
+    """HKDF-SHA256(ikm=SALT_AT_REST_KEY, salt=..., info=YYYY-MM-DD).
+
+    Every instance with the same deployment key derives the same salt for the
+    same UTC day; no Redis read is required for correctness.
+    """
+    material = key if key is not None else require_salt_at_rest_key()
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=SALT_BYTES,
+        salt=SALT_KDF_SALT,
+        info=day.isoformat().encode("ascii"),
+    ).derive(material).hex()
+
+
+class DeterministicSaltStore:
+    """Per-day salt derived from the deployment key, independent of Redis."""
+
+    def __init__(self, clock=None, key: bytes | None = None) -> None:
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._key = key
+
+    def server_now(self) -> datetime:
+        return self._clock()
+
+    def get_or_create(self, day: date | None = None) -> str:
+        return derive_daily_salt(day or self.server_now().date(), self._key)
 
 
 def mask(value: str) -> str:
@@ -370,29 +409,13 @@ class InMemorySaltStore:
 
 
 def get_salt_store() -> SaltStore:
-    """Build the production Redis store from the configured environment."""
+    """Production salt is derived from the required deployment key.
+
+    Redis is no longer on the correctness path; the legacy envelope classes
+    remain available for operators that want an optional cache.
+    """
     try:
-        url = get_settings().redis_url
-        if url.startswith("fakeredis://"):
-            # Test/offline-only branch.  The default offline path injects this
-            # URL from scripts/verify_offline.py; production uses a real URL.
-            import fakeredis
-
-            client = fakeredis.FakeRedis(decode_responses=True)
-        else:
-            from redis import Redis
-
-            client = Redis.from_url(
-                url,
-                decode_responses=True,
-                socket_connect_timeout=1.0,
-                socket_timeout=1.0,
-            )
-        cipher = SaltCipher.from_settings()
+        require_salt_at_rest_key()
     except ConfigError as exc:
-        # create_app() already validates the key at startup; a process that
-        # bypasses the factory still fails closed at request time.
-        raise SaltStoreError("salt wrapping key configuration is invalid") from exc
-    except Exception as exc:
-        raise SaltStoreError("Redis salt store configuration is invalid") from exc
-    return RedisSaltStore(client, cipher)
+        raise SaltStoreError("salt key configuration is invalid") from exc
+    return DeterministicSaltStore()

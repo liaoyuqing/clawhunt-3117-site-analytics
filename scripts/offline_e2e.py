@@ -333,6 +333,7 @@ def main() -> int:
             registered_site_ids=f"{SITE_UV},{SITE_FUNNEL}",
             allowed_origins="https://site.example.com",
             allow_missing_origin=True,
+            app_env="test",
         )
         check("origin allowlist fails closed on missing headers",
               request_origin(None, None) is None
@@ -343,6 +344,11 @@ def main() -> int:
               and origin_is_allowed("https://site.example.com", guard)
               and not origin_is_allowed("https://evil.example.com", guard)
               and not origin_is_allowed("null", guard))
+        check("production ignores ALLOW_MISSING_ORIGIN",
+              not origin_is_allowed(
+                  None,
+                  Settings(allow_missing_origin=True, app_env="production"),
+              ))
         check("an empty origin allowlist denies every present origin",
               not origin_is_allowed(
                   "https://site.example.com",

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=None, extra="ignore")
 
     app_name: str = "site-analytics"
+    app_env: str = "production"
     database_url: str = "postgresql+psycopg://postgres@localhost:5432/site_analytics"
     redis_url: str = "redis://localhost:6379/0"
     # Required: the AES-256-GCM key that envelope-encrypts the daily salts in

@@ -13,6 +13,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 import app.services.visitor as visitor_module
 from app.config import ConfigError, Settings, resolve_salt_keys
 from app.services.visitor import (
+    DeterministicSaltStore,
     InMemorySaltStore,
     RedisSaltStore,
     SALT_KEY_PREFIX,
@@ -22,6 +23,7 @@ from app.services.visitor import (
     mask,
     normalize_input,
     trusted_client_ip,
+    derive_daily_salt,
     visitor_id,
 )
 
@@ -131,6 +133,20 @@ def test_salt_is_random_256_bit():
     assert len(first) == 64
     assert len(bytes.fromhex(first)) == 32
     assert first != second
+
+
+def test_daily_salt_is_hkdf_deterministic_per_day():
+    key = b"\x11" * 32
+    assert derive_daily_salt(DAY, key) == derive_daily_salt(DAY, key)
+    assert derive_daily_salt(DAY, key) != derive_daily_salt(DAY + timedelta(days=1), key)
+
+
+def test_two_instances_derive_the_same_daily_salt():
+    key = b"\x11" * 32
+    first = DeterministicSaltStore(key=key).get_or_create(DAY)
+    second = DeterministicSaltStore(key=key).get_or_create(DAY)
+    assert first == second
+    assert len(bytes.fromhex(first)) == 32
 
 
 def test_in_memory_store_reuses_one_salt_per_utc_day():
@@ -310,19 +326,13 @@ def test_redis_unavailable_raises_instead_of_switching_salt():
         RedisSaltStore(DownRedis(), SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
 
 
-def test_salt_is_runtime_redis_data_never_an_env_secret():
+def test_salt_is_derived_from_the_deployment_key_not_redis():
     source = inspect.getsource(visitor_module)
     assert "VISITOR_SALT_SECRET" not in source
-    assert "daily_salt" not in source
-    assert "site:analytics:salt:" in source
-    assert "secrets.token_hex(SALT_BYTES)" in source
-    assert "nx=True" in source and "ex=ttl" in source
+    assert "derive_daily_salt" in source
+    assert "HKDF" in source
+    assert "site-analytics/visitor-salt" in source
     assert "AESGCM" in source and "SALT_CIPHER_PREFIX" in source
-    assert "SaltCipher.from_settings" in source
-    assert "regenerated salt and failed closed" in source
-    assert "require_salt_at_rest_key" not in source
-    assert "HKDF" not in source
-    assert "derive_salt_key" not in source
     assert "SaltStoreError" in source
 
 

@@ -66,7 +66,10 @@ def test_origin_allowlist_defaults_to_deny():
     assert origin_is_allowed("https://site.example.com", settings) is False
     assert origin_is_allowed("https://evil.example.com", get_settings()) is False
     assert origin_is_allowed("https://site.example.com", get_settings()) is True
-    opted_out = Settings(registered_site_ids="", allowed_origins="", allow_missing_origin=True)
+    opted_out = Settings(
+        registered_site_ids="", allowed_origins="",
+        allow_missing_origin=True, app_env="test",
+    )
     assert origin_is_allowed(None, opted_out) is True
 
 
@@ -136,9 +139,19 @@ def test_missing_origin_is_rejected_by_default(client, engine):
 
 def test_missing_origin_allowed_only_when_flag_true(client, engine, monkeypatch):
     monkeypatch.setattr(get_settings(), "allow_missing_origin", True)
+    monkeypatch.setattr(get_settings(), "app_env", "test")
     response = client.post("/api/site/collect", json={"event": "page_view"})
     assert response.status_code == 204
     assert _count(engine) == 1
+
+
+def test_missing_origin_flag_is_ignored_in_production(client, engine, monkeypatch):
+    monkeypatch.setattr(get_settings(), "allow_missing_origin", True)
+    monkeypatch.setattr(get_settings(), "app_env", "production")
+    before = _count(engine)
+    response = client.post("/api/site/collect", json={"event": "page_view"})
+    assert response.status_code == 403
+    assert _count(engine) == before
 
 
 def test_allow_missing_origin_flag_is_not_default():
@@ -151,7 +164,7 @@ def test_allow_missing_origin_warns_at_startup(monkeypatch, caplog):
     try:
         with caplog.at_level(logging.WARNING, logger="app.main"):
             create_app()
-        assert "ALLOW_MISSING_ORIGIN=true" in caplog.text
+        assert "ALLOW_MISSING_ORIGIN=true ignored" in caplog.text
     finally:
         monkeypatch.delenv("ALLOW_MISSING_ORIGIN", raising=False)
         get_settings.cache_clear()

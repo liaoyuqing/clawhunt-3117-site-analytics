@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { privacyOptOut, track } from '../src/lib/track';
+import { privacyOptOut, shouldCollect, track } from '../src/lib/track';
 
 const beacon = vi.fn((_url: string, _data: Blob) => true);
 const fetchMock = vi.fn();
+const memory = new Map<string, string>();
+const storage = {
+  getItem: (key: string) => memory.get(key) ?? null,
+  setItem: (key: string, value: string) => { memory.set(key, String(value)); },
+  removeItem: (key: string) => { memory.delete(key); },
+  clear: () => { memory.clear(); },
+};
 
 function readBlob(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -30,6 +37,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   window.history.replaceState({}, '', '/');
   document.cookie = 'site_csrf=; Max-Age=0; Path=/';
+  Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
+  window.localStorage.clear();
 });
 
 afterEach(() => {
@@ -65,6 +74,14 @@ describe('privacy signals', () => {
     define('globalPrivacyControl', true);
     expect(privacyOptOut()).toBe(true);
     expect(track('visit_step', { step: '1' })).toBe(false);
+    expect(beacon).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when the site opt-out flag is set', () => {
+    window.localStorage.setItem('site_analytics_optout', '1');
+    expect(shouldCollect()).toBe(false);
+    expect(track('page_view')).toBe(false);
     expect(beacon).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -5,10 +5,10 @@
 
  RUN  v2.1.9 E:/AI接单/Clawhunt/delivery/work/3117/repo-r9/site-web
 
- ✓ tests/track.test.ts (10 tests) 65ms
+ ✓ tests/track.test.ts (11 tests) 75ms
 
  Test Files  1 passed (1)
-      Tests  10 passed (10)
-   Start at  11:28:42
-   Duration  5.04s (transform 71ms, setup 0ms, collect 75ms, tests 65ms, environment 1.01s, prepare 147ms)
+      Tests  11 passed (11)
+   Start at  12:03:30
+   Duration  7.29s (transform 83ms, setup 0ms, collect 84ms, tests 75ms, environment 1.21s, prepare 189ms)
 

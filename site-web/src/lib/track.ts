@@ -55,6 +55,7 @@ const FORM_FIELDS: readonly string[] = [
 ];
 const UTM_KEYS = ['source', 'medium', 'campaign', 'content', 'term'] as const;
 const MAX_REFERRER = 2048;
+const OPT_OUT_KEY = 'site_analytics_optout';
 
 const isTrackEvent = (value: string): value is TrackEventName =>
   (TRACK_EVENTS as readonly string[]).includes(value);
@@ -69,6 +70,15 @@ export function privacyOptOut(): boolean {
     nav.msDoNotTrack === '1' ||
     nav.globalPrivacyControl === true
   );
+}
+
+export function shouldCollect(): boolean {
+  if (privacyOptOut()) return false;
+  try {
+    return window.localStorage.getItem(OPT_OUT_KEY) !== '1';
+  } catch {
+    return false;
+  }
 }
 
 function detectDevice(): DeviceType {
@@ -115,6 +125,7 @@ function validProps<E extends TrackEventName>(event: E, props?: EventPropsMap[E]
 }
 
 function send(payload: CollectPayload): boolean {
+  if (!shouldCollect()) return false;
   const body = JSON.stringify(payload);
   const token = csrfToken();
   try {
@@ -156,7 +167,7 @@ function csrfToken(): string {
 
 export function track<E extends TrackEventName>(event: E, props?: EventPropsMap[E]): boolean {
   if (!isTrackEvent(event)) return false;
-  if (privacyOptOut()) return false;
+  if (!shouldCollect()) return false;
   if (!validProps(event, props)) return false;
   const payload: CollectPayload = {
     event,

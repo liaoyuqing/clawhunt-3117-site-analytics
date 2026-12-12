@@ -8,7 +8,7 @@ import pytest
 
 from app.config import ConfigError, get_settings
 from app.main import create_app
-from app.services.visitor import get_salt_store
+from app.services.visitor import DeterministicSaltStore, get_salt_store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,11 +45,12 @@ def test_verify_uses_fakeredis_without_redis_url(monkeypatch, capsys):
     assert "REDIS_URL" not in __import__("os").environ
 
 
-def test_get_salt_store_uses_fakeredis(monkeypatch):
-    monkeypatch.setenv("REDIS_URL", "fakeredis://localhost:6379/0")
+def test_get_salt_store_derives_without_redis(monkeypatch):
+    monkeypatch.setenv("SALT_AT_REST_KEY", "11" * 32)
     get_settings.cache_clear()
     try:
         store = get_salt_store()
+        assert isinstance(store, DeterministicSaltStore)
         salt = store.get_or_create()
         assert len(bytes.fromhex(salt)) == 32
     finally:

@@ -81,8 +81,13 @@ def origin_allowlist(settings: Settings) -> frozenset[str]:
 def origin_is_allowed(origin: str | None, settings: Settings) -> bool:
     """Fail closed on missing headers unless the deployment opts out."""
     if origin is None:
-        return settings.allow_missing_origin
+        return missing_origin_allowed(settings)
     return origin in origin_allowlist(settings)
+
+
+def missing_origin_allowed(settings: Settings) -> bool:
+    """The opt-out is local-only; production can never disable the guard."""
+    return bool(settings.allow_missing_origin) and settings.app_env in {"test", "dev"}
 
 
 CSRF_COOKIE = "site_csrf"
@@ -115,6 +120,6 @@ def request_is_allowed(request, settings: Settings) -> bool:
     if origin is not None:
         # A present but unlisted Origin is never rescued by fetch metadata.
         return origin in origin_allowlist(settings)
-    if settings.allow_missing_origin:
+    if missing_origin_allowed(settings):
         return True
     return fetch_metadata_allows(request.headers) or csrf_double_submit(request)

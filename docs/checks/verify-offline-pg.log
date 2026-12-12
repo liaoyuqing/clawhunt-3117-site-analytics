@@ -9,7 +9,7 @@ OFFLINE VERIFY MODE=postgres
 [ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
 [ok] S2-IAM is a local stub and the collector works without the service
-[ok] daily salt is per-day runtime data stored in Redis
+[ok] daily salt is HKDF-derived per day from the deployment key
 [ok] visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt
 [ok] log redaction also covers exception tracebacks
 [ok] log secret redaction is context-anchored, not bare hex
@@ -21,8 +21,8 @@ OFFLINE VERIFY MODE=postgres
 [ok] track uses sendBeacon with a fetch keepalive fallback
 [ok] track writes only the CSRF cookie, never a tracking cookie
 [ok] summary reads site_analytics_daily and never raw events
-[ok] collector reads the Redis daily salt and fails closed on outage
-[ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
+[ok] collector derives the salt from the deployment key
+[ok] origin guard ignores the opt-out in production
 [ok] collector refuses unregistered sites and unlisted origins
 [ok] event whitelist is a pure lookup before the origin guard
 [ok] site registry and origin allowlist are configuration, not constants
@@ -36,9 +36,9 @@ OFFLINE VERIFY MODE=postgres
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
 [ok] visitor id is a UUID with 16 hash bytes and stable within one daily salt
 [ok] visitor id changes per component and when the daily salt rotates
-[ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
+[ok] optional Redis envelope is key-id-tagged AES-GCM ciphertext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
-[ok] daily salt is random, 32 bytes, and not derived from the wrapping key
+[ok] daily salt is deterministic for a key and day, 32 bytes
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] offline entrypoint and PG skip path are present
@@ -67,6 +67,7 @@ OFFLINE CHECKS OK (42 checks)
 [ok] registered site ids are required, the default stays accepted
 [ok] unregistered or malformed site ids are refused before storage
 [ok] origin allowlist fails closed on missing headers
+[ok] production ignores ALLOW_MISSING_ORIGIN
 [ok] an empty origin allowlist denies every present origin
 [ok] log records redact client addresses and X-Forwarded-For
 [ok] traceback text is redacted too
@@ -86,9 +87,9 @@ OFFLINE CHECKS OK (42 checks)
 [ok] partition bound parsing drives the drop-or-trim decision
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
-OFFLINE E2E OK (43 checks)
-........................................................................ [ 47%]
-........................................................................ [ 95%]
-.......                                                                  [100%]
-151 passed in 37.32s
-OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=151 passed)
+OFFLINE E2E OK (44 checks)
+........................................................................ [ 46%]
+........................................................................ [ 93%]
+..........                                                               [100%]
+154 passed in 38.51s
+OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=44, pytest=154 passed)

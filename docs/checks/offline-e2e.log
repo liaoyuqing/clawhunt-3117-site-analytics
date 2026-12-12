@@ -23,6 +23,7 @@ daily salt was absent from Redis; generated a new one date=2026-12-01
 [ok] registered site ids are required, the default stays accepted
 [ok] unregistered or malformed site ids are refused before storage
 [ok] origin allowlist fails closed on missing headers
+[ok] production ignores ALLOW_MISSING_ORIGIN
 [ok] an empty origin allowlist denies every present origin
 [ok] log records redact client addresses and X-Forwarded-For
 [ok] traceback text is redacted too
@@ -42,4 +43,4 @@ daily salt was absent from Redis; generated a new one date=2026-12-01
 [ok] partition bound parsing drives the drop-or-trim decision
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
-OFFLINE E2E OK (43 checks)
+OFFLINE E2E OK (44 checks)

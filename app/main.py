@@ -35,10 +35,11 @@ def create_app() -> FastAPI:
     except ConfigError as exc:
         raise ConfigError(f"application startup aborted: {exc}") from exc
     install_log_redaction()
-    if get_settings().allow_missing_origin:
+    if get_settings().allow_missing_origin and get_settings().app_env not in {"test", "dev"}:
         logger.warning(
-            "CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts "
-            "requests without Origin/Referer; local development only"
+            "ALLOW_MISSING_ORIGIN=true ignored because APP_ENV=%s; "
+            "the origin guard cannot be disabled outside test/dev",
+            get_settings().app_env,
         )
     app = FastAPI(
         title="Site analytics (self-hosted)",

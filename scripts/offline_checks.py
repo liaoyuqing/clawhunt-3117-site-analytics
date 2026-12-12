@@ -45,7 +45,7 @@ def main() -> int:
 
     from app.config import Settings, resolve_salt_keys, salt_key_id
     from app.models import Base
-    from app.services.visitor import SaltCipher, visitor_id
+    from app.services.visitor import SaltCipher, derive_daily_salt, visitor_id
     from app.tasks.purge_old_events import plan_partitions
 
     migration = read("alembic/versions/20261211_0001_site_analytics.py")
@@ -122,16 +122,13 @@ def main() -> int:
         and "iam_mode" in config,
     )
     check(
-        "daily salt is per-day runtime data stored in Redis",
-        "site:analytics:salt:" in visitor
-        and "current_day = self.server_now().date()" in visitor
-        and "secrets.token_hex(SALT_BYTES)" in visitor
-        and "nx=True" in visitor
-        and "ex=ttl" in visitor
-        and "expire(key, desired)" in visitor
-        and "SaltStoreError" in visitor
-        and "VISITOR_SALT_SECRET" not in visitor
-        and "daily_salt" not in visitor,
+        "daily salt is HKDF-derived per day from the deployment key",
+        "derive_daily_salt" in visitor
+        and "SALT_KDF_SALT" in visitor
+        and "site-analytics/visitor-salt" in visitor
+        and "HKDF" in visitor
+        and "DeterministicSaltStore" in visitor
+        and "VISITOR_SALT_SECRET" not in visitor,
     )
     check(
         "visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt",
@@ -210,16 +207,17 @@ def main() -> int:
         and "func.sum(SiteAnalyticsDaily.pv)" in summary,
     )
     check(
-        "collector reads the Redis daily salt and fails closed on outage",
+        "collector derives the salt from the deployment key",
         "SELECT now()" in collect
         and "salt_store.get_or_create(now.date())" in collect
-        and "SaltStoreError" in collect
-        and "status_code=503" in collect,
+        and "SALT_KDF_SALT" in visitor
+        and "derive_daily_salt" in visitor,
     )
     check(
-        "origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit",
+        "origin guard ignores the opt-out in production",
         "allow_missing_origin" in config
-        and "settings.allow_missing_origin" in guard,
+        and "missing_origin_allowed" in guard
+        and "app_env in {\"test\", \"dev\"}" in guard,
     )
     check(
         "collector refuses unregistered sites and unlisted origins",
@@ -347,11 +345,9 @@ def main() -> int:
         and visitor_id("198.51.100.7", "Browser/Offline", day_two) != first,
     )
     check(
-        "Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext",
+        "optional Redis envelope is key-id-tagged AES-GCM ciphertext",
         "AESGCM" in visitor
         and "SALT_CIPHER_PREFIX" in visitor
-        and "self._cipher.encrypt(candidate)" in visitor
-        and "SaltCipher.from_settings" in visitor
         and "envelope_key_id" in visitor,
     )
     test_key = bytes.fromhex("11" * 32)
@@ -367,22 +363,20 @@ def main() -> int:
         primary_id == salt_key_id(test_key)
         and len(key_ring) == 1
         and keyed_cipher.decrypt(keyed_cipher.encrypt("offline")) == "offline"
-        and "HKDF" not in config
-        and "derive_salt_key" not in config
         and "require_salt_at_rest_key" in config
         and "require_salt_at_rest_key" in entry
-        and "HKDF" not in visitor
         and "derive_salt_key" not in visitor,
     )
-    random_salt = keyed_cipher.decrypt(keyed_cipher.encrypt("ab" * 32))
+    from datetime import date as _date
+
+    derived = derive_daily_salt(_date(2026, 12, 1), test_key)
     check(
-        "daily salt is random, 32 bytes, and not derived from the wrapping key",
-        len(bytes.fromhex(random_salt)) == 32
-        and bytes.fromhex(random_salt) != test_key
-        and "secrets.token_hex(SALT_BYTES)" in visitor
-        and "derive_salt_key" not in visitor
-        and "HKDF" not in visitor,
-        random_salt,
+        "daily salt is deterministic for a key and day, 32 bytes",
+        len(bytes.fromhex(derived)) == 32
+        and derived == derive_daily_salt(_date(2026, 12, 1), test_key)
+        and "derive_daily_salt" in visitor
+        and "SALT_KDF_SALT" in visitor,
+        derived,
     )
     check(
         "referrer is reduced to a hostname and utm values are allowlisted",
