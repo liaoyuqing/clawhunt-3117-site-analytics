@@ -108,22 +108,22 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 84 passed, 50 skipped without PostgreSQL
+python -m pytest -q          # 86 passed, 50 skipped without PostgreSQL
 cd site-web && npm test      # 10 passed
 ```
 
 The 50 skips are PostgreSQL-only cases; each skip reason is visible in the
 output.  With a dedicated PostgreSQL 16 database the same command reports
-`134 passed` (`docs/checks/pytest-pg16.log`).
+`136 passed` (`docs/checks/pytest-pg16.log`).
 
 The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; generates an ephemeral key when none is configured; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=84 passed)` |
+| `python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py` and `offline_e2e.py`; generates an ephemeral key when none is configured; prints `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=86 passed)` |
 | `python scripts/offline_checks.py` | Python only | 41 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 43 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
-| `TEST_DATABASE_URL=... python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=134 passed)` |
+| `TEST_DATABASE_URL=... python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, checks=42, e2e=43, pytest=136 passed)` |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
@@ -135,10 +135,11 @@ In SQLite mode `verify_offline.py` also prints
 the seven `tests/test_partitions_offline.py` cases cover quarterly partition
 planning and purge drop/trim/keep/idempotence without PostgreSQL.
 `verify_offline.py` generates an ephemeral in-process key when
-`SALT_AT_REST_KEY` is absent, prints one notice, and removes it after the run;
-production startup still requires the real key.  It strips
-`DATABASE_URL` and `REDIS_URL` from the child environment, proving the offline
-path needs neither service.  In `MODE=sqlite` it never runs a PostgreSQL-only
+`SALT_AT_REST_KEY` is absent, and when `REDIS_URL` is absent it injects
+in-process `fakeredis`; both print one notice and are removed after the run.
+Production startup still requires the real key.  It strips `DATABASE_URL` from
+the child environment and needs neither PostgreSQL nor a real Redis service.
+In `MODE=sqlite` it never runs a PostgreSQL-only
 case; in `MODE=postgres` it uses `TEST_DATABASE_URL` for the same pytest suite.
 The self test honours an existing `TEST_DATABASE_URL` and skips the container;
 the PostgreSQL tests are an extra authoritative layer, not the only proof.
@@ -451,14 +452,14 @@ for local review and integration tests only.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-   it exits 0 with `84 passed, 50 skipped`; the 50 skips are the PostgreSQL-only
+   it exits 0 with `86 passed, 50 skipped`; the 50 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
-  database it reports `134 passed` (`docs/checks/pytest-pg16.log`).
+  database it reports `136 passed` (`docs/checks/pytest-pg16.log`).
 - `python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py` and `offline_e2e.py`; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=84 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=86 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
 - `python scripts/offline_checks.py` (42 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
