@@ -8,7 +8,7 @@ import pytest
 
 from app.config import ConfigError, get_settings
 from app.main import create_app
-from app.services.visitor import DeterministicSaltStore, get_salt_store
+from app.services.visitor import DailySaltStore, get_salt_store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,7 +50,7 @@ def test_get_salt_store_derives_without_redis(monkeypatch):
     get_settings.cache_clear()
     try:
         store = get_salt_store()
-        assert isinstance(store, DeterministicSaltStore)
+        assert isinstance(store, DailySaltStore)
         salt = store.get_or_create()
         assert len(bytes.fromhex(salt)) == 32
     finally:

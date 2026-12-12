@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import inspect
+import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -11,8 +12,9 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 import app.services.visitor as visitor_module
-from app.config import ConfigError, Settings, resolve_salt_keys
+from app.config import ConfigError, Settings, get_settings, resolve_salt_keys
 from app.services.visitor import (
+    DailySaltStore,
     DeterministicSaltStore,
     InMemorySaltStore,
     RedisSaltStore,
@@ -147,6 +149,26 @@ def test_two_instances_derive_the_same_daily_salt():
     second = DeterministicSaltStore(key=key).get_or_create(DAY)
     assert first == second
     assert len(bytes.fromhex(first)) == 32
+
+
+def test_daily_salt_store_first_and_second_instance_agree():
+    redis = FakeRedis(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    cipher = SaltCipher.from_single_key(TEST_KEY)
+    first = DailySaltStore(redis, cipher).get_or_create(DAY)
+    second = DailySaltStore(redis, cipher).get_or_create(DAY)
+    assert first == second
+    assert redis.set_calls[0]["ex"] == 43260
+    assert redis.set_calls[0]["nx"] is True
+
+
+def test_daily_salt_store_falls_back_when_redis_is_down(caplog, monkeypatch):
+    monkeypatch.setenv("SALT_AT_REST_KEY", "11" * 32)
+    get_settings.cache_clear()
+    with caplog.at_level(logging.WARNING, logger="app.services.visitor"):
+        salt = DailySaltStore(DownRedis(), SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
+    assert len(bytes.fromhex(salt)) == 32
+    assert "using derived daily salt" in caplog.text
+    get_settings.cache_clear()
 
 
 def test_in_memory_store_reuses_one_salt_per_utc_day():

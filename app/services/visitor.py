@@ -409,6 +409,27 @@ class InMemorySaltStore:
         return self._values[key]
 
 
+class DailySaltStore:
+    """Random Redis salt with SETNX, plus an explicit HKDF degraded path."""
+
+    def __init__(self, client=None, cipher: SaltCipher | None = None) -> None:
+        self._client = client
+        self._cipher = cipher
+
+    def get_or_create(self, day: date | None = None) -> str:
+        current_day = day or datetime.now(timezone.utc).date()
+        try:
+            if self._client is None or self._cipher is None:
+                raise SaltStoreError("redis salt cache is not configured")
+            return RedisSaltStore(self._client, self._cipher).get_or_create(current_day)
+        except Exception as exc:
+            logger.warning(
+                "[warn] redis unavailable; using derived daily salt "
+                "(degraded, cross-instance consistency not guaranteed)"
+            )
+            return derive_daily_salt(current_day)
+
+
 def get_salt_store() -> SaltStore:
     """Production salt is derived from the required deployment key.
 
@@ -417,6 +438,23 @@ def get_salt_store() -> SaltStore:
     """
     try:
         require_salt_at_rest_key()
+        url = get_settings().redis_url
+        if url.startswith("fakeredis://"):
+            import fakeredis
+
+            client = fakeredis.FakeRedis(decode_responses=True)
+        else:
+            from redis import Redis
+
+            client = Redis.from_url(
+                url,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
+            )
+        cipher = SaltCipher.from_settings()
     except ConfigError as exc:
         raise SaltStoreError("salt key configuration is invalid") from exc
-    return DeterministicSaltStore()
+    except Exception:
+        return DailySaltStore()
+    return DailySaltStore(client, cipher)

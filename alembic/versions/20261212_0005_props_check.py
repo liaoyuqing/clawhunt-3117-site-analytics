@@ -26,7 +26,8 @@ def upgrade() -> None:
                 ALTER TABLE site_analytics_event
                 ADD CONSTRAINT ck_site_analytics_event_props_keys CHECK (
                     props = '{}'::jsonb
-                    OR (props ? 'field_name' AND (props - 'field_name') = '{}'::jsonb)
+                    OR (event_name = 'form_error' AND props ? 'field_name'
+                        AND (props - 'field_name') = '{}'::jsonb)
                 );
             END IF;
         END $$;

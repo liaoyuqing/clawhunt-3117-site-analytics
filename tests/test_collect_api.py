@@ -111,6 +111,17 @@ def test_form_error_with_extra_props_key_is_rejected(client, engine):
     assert _count(engine) == before
 
 
+def test_props_rejected_for_non_form_error_events(client, engine):
+    before = _count(engine)
+    response = client.post(
+        "/api/site/collect",
+        json={"event": "page_view", "props": {"page_title": "Home"}},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 422
+    assert _count(engine) == before
+
+
 @pytest.mark.parametrize(
     ("header", "value"),
     (("Sec-GPC", "1"), ("sec-gpc", " TRUE "), ("DNT", "true"), ("dnt", " 1 ")),
