@@ -1,4 +1,5 @@
 [verify] SALT_AT_REST_KEY not set; generated an ephemeral key for this offline run (not persisted)
+[verify] REDIS_URL not set; using in-process fakeredis
 OFFLINE VERIFY MODE=sqlite
 [ok] migration declares PARTITION BY RANGE (occurred_at)
 [ok] migration creates site_analytics_daily with its unique key
@@ -87,8 +88,8 @@ OFFLINE CHECKS OK (42 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-sssssssssssssss...........ss.....s.......sssss..sss..........sssssss..s. [ 53%]
-.........sssssss.........sssssssss............................           [100%]
-84 passed, 50 skipped in 0.30s
+sssssssssssssss...........ss.....s.......sssss..sss..........sssssss..s. [ 52%]
+.........sssssss.........sssssssss..............................         [100%]
+86 passed, 50 skipped in 0.41s
 PG-ONLY INTEGRATION TESTS: 50 (require PostgreSQL 16; decision logic covered offline by 7 tests)
-OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=84 passed)
+OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=86 passed)

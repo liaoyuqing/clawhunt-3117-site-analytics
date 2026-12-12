@@ -59,7 +59,6 @@ def _run() -> int:
     # The offline children do not connect to either service; keep the
     # PostgreSQL URL only for the pytest tier below, never as a key source.
     env.pop("DATABASE_URL", None)
-    env.pop("REDIS_URL", None)
 
     outputs: list[str] = []
     counts: list[int] = []
@@ -105,17 +104,26 @@ def _run() -> int:
 def main() -> int:
     original = os.environ.get("SALT_AT_REST_KEY")
     ephemeral = not original
+    original_redis = os.environ.get("REDIS_URL")
+    fake_redis = not original_redis
     if ephemeral:
         os.environ["SALT_AT_REST_KEY"] = secrets.token_hex(32)
         print(
             "[verify] SALT_AT_REST_KEY not set; generated an ephemeral key "
             "for this offline run (not persisted)"
         )
+    if fake_redis:
+        os.environ["REDIS_URL"] = "fakeredis://localhost:6379/0"
+        print("[verify] REDIS_URL not set; using in-process fakeredis")
     try:
         return _run()
     finally:
         if ephemeral:
             os.environ.pop("SALT_AT_REST_KEY", None)
+        if fake_redis:
+            os.environ.pop("REDIS_URL", None)
+        else:
+            os.environ["REDIS_URL"] = original_redis
         try:
             from app.config import get_settings
 

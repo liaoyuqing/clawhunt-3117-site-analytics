@@ -8,6 +8,7 @@ import pytest
 
 from app.config import ConfigError, get_settings
 from app.main import create_app
+from app.services.visitor import get_salt_store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +31,29 @@ def test_verify_offline_generates_ephemeral_key(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "generated an ephemeral key" in out
     assert "SALT_AT_REST_KEY" not in __import__("os").environ
+
+
+def test_verify_uses_fakeredis_without_redis_url(monkeypatch, capsys):
+    monkeypatch.delenv("SALT_AT_REST_KEY", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    get_settings.cache_clear()
+    verify = _load_verify()
+    monkeypatch.setattr(verify, "_run", lambda: 0)
+    assert verify.main() == 0
+    out = capsys.readouterr().out
+    assert "[verify] REDIS_URL not set; using in-process fakeredis" in out
+    assert "REDIS_URL" not in __import__("os").environ
+
+
+def test_get_salt_store_uses_fakeredis(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "fakeredis://localhost:6379/0")
+    get_settings.cache_clear()
+    try:
+        store = get_salt_store()
+        salt = store.get_or_create()
+        assert len(bytes.fromhex(salt)) == 32
+    finally:
+        get_settings.cache_clear()
 
 
 def test_production_startup_still_requires_key(monkeypatch):

@@ -367,14 +367,22 @@ class InMemorySaltStore:
 def get_salt_store() -> SaltStore:
     """Build the production Redis store from the configured environment."""
     try:
-        from redis import Redis
+        url = get_settings().redis_url
+        if url.startswith("fakeredis://"):
+            # Test/offline-only branch.  The default offline path injects this
+            # URL from scripts/verify_offline.py; production uses a real URL.
+            import fakeredis
 
-        client = Redis.from_url(
-            get_settings().redis_url,
-            decode_responses=True,
-            socket_connect_timeout=1.0,
-            socket_timeout=1.0,
-        )
+            client = fakeredis.FakeRedis(decode_responses=True)
+        else:
+            from redis import Redis
+
+            client = Redis.from_url(
+                url,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
+            )
         cipher = SaltCipher.from_settings()
     except ConfigError as exc:
         # create_app() already validates the key at startup; a process that
