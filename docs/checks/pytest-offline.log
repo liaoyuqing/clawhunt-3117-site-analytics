@@ -1,8 +1,8 @@
 COMMAND: python -m pytest -q -rA
 ENV: TEST_DATABASE_URL unset; SALT_AT_REST_KEY=<redacted>
 
-sssssssssssssss.........ss.....ssssss..sss..........sssssss..s.......... [ 57%]
-sssssss.........sssssssss............................                    [100%]
+sssssssssssssss...........ss.....s.......sssss..sss..........sssssss..s. [ 53%]
+.........sssssss.........sssssssss............................           [100%]
 =================================== PASSES ====================================
 _________________ test_whitelist_rejects_before_origin_check __________________
 ------------------------------ Captured log call ------------------------------
@@ -62,11 +62,20 @@ PASSED tests/test_events.py::test_utm_rejects_control_characters_and_unsafe_symb
 PASSED tests/test_events.py::test_normalize_event_counts_dropped_referrer_and_utm
 PASSED tests/test_events.py::test_normalize_event_never_persists_the_raw_referrer_string
 PASSED tests/test_iam_stub.py::test_iam_stub_is_used_by_default
+PASSED tests/test_iam_stub.py::test_stub_ignores_client_identity_headers
+PASSED tests/test_iam_stub.py::test_stub_has_no_debug_header_code_path
 PASSED tests/test_key_safety.py::test_key_never_appears_in_logs_or_schema
 PASSED tests/test_log_redaction.py::test_redact_hides_ipv4_and_forwarded_for_values
 PASSED tests/test_log_redaction.py::test_filter_rewrites_percent_arguments_and_keeps_the_record
 PASSED tests/test_log_redaction.py::test_app_installs_filter_on_application_and_uvicorn_loggers
 PASSED tests/test_log_redaction.py::test_filter_redacts_traceback_text
+PASSED tests/test_partitions_offline.py::test_plan_partitions_monthly_for_next_quarter
+PASSED tests/test_partitions_offline.py::test_plan_partitions_without_existing
+PASSED tests/test_partitions_offline.py::test_decide_purge_drop_whole
+PASSED tests/test_partitions_offline.py::test_decide_purge_trim_boundary
+PASSED tests/test_partitions_offline.py::test_decide_purge_keep_recent
+PASSED tests/test_partitions_offline.py::test_decide_purge_idempotent
+PASSED tests/test_partitions_offline.py::test_parity_planner_golden_cases
 PASSED tests/test_privacy.py::test_dnt_and_sec_gpc_are_truthy_regardless_of_case_and_spacing
 PASSED tests/test_purge.py::test_retention_cutoff_is_180_days_and_rejects_zero
 PASSED tests/test_purge_audit.py::test_purge_writes_audit_before_drop
@@ -140,8 +149,8 @@ SKIPPED [4] tests/test_collect_api.py:103: TEST_DATABASE_URL is not set; Postgre
 SKIPPED [1] tests/test_collect_api.py:119: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_collect_api.py:126: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_collect_api.py:136: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_iam_stub.py:45: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_iam_stub.py:68: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_iam_stub.py:67: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_iam_stub.py:90: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_log_redaction.py:56: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_pg_schema.py:24: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_pg_schema.py:38: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
@@ -152,13 +161,13 @@ SKIPPED [1] tests/test_purge.py:25: TEST_DATABASE_URL is not set; PostgreSQL 16 
 SKIPPED [1] tests/test_purge.py:48: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_purge.py:62: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_request_guard.py:73: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:84: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:95: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:105: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:116: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:132: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:139: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-SKIPPED [1] tests/test_request_guard.py:162: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:83: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:93: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:103: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:114: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:130: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:137: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
+SKIPPED [1] tests/test_request_guard.py:160: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_scheduler.py:36: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_scheduler.py:50: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_schema.py:30: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
@@ -175,4 +184,4 @@ SKIPPED [1] tests/test_summary.py:116: TEST_DATABASE_URL is not set; PostgreSQL 
 SKIPPED [1] tests/test_summary.py:125: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_summary.py:145: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_summary.py:179: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-75 passed, 50 skipped in 0.29s
+84 passed, 50 skipped in 0.27s

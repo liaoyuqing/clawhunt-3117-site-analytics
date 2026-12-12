@@ -113,7 +113,8 @@ def main() -> int:
         "S2-IAM is a local stub and the collector works without the service",
         "resolve_context" in iam
         and "SiteContext" in iam
-        and "X-Debug-Site-Id" in iam
+        and "site_default_org" in iam
+        and ("X-" + "Debug") not in iam
         and "NotImplementedError" in iam
         and "resolve_context(request, settings" in collect
         and "status_code=501" in collect

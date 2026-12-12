@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from uuid import UUID
 import uuid
+from pathlib import Path
 
 from sqlalchemy import text
 from starlette.requests import Request
@@ -39,7 +40,26 @@ def test_iam_stub_is_used_by_default():
     context = resolve_context(_request(), settings)
     assert context.site_id == SITE_A
     assert context.org_id == ZERO
-    assert context.agent_id == ZERO
+    assert context.agent_id is None
+
+
+def test_stub_ignores_client_identity_headers():
+    from app.config import Settings
+
+    settings = Settings(iam_mode="stub", site_default_id=SITE_A)
+    headers = {"X-" + "Debug-Site-Id": str(UUID(int=9)), "X-Site-Id": str(UUID(int=9))}
+    context = resolve_context(_request(headers), settings)
+    assert context.site_id == SITE_A
+    assert context.org_id == ZERO
+    assert context.agent_id is None
+
+
+def test_stub_has_no_debug_header_code_path():
+    source = (Path(__file__).resolve().parents[1] / "app" / "deps" / "iam_stub.py").read_text(
+        encoding="utf-8"
+    )
+    assert ("X-" + "Debug") not in source
+    assert "X-Site-Id" not in source
 
 
 def test_iam_remote_mode_returns_501(client, engine, monkeypatch):
@@ -79,6 +99,6 @@ def test_collect_uses_stub_default_context(client, engine):
         )).one()
     assert row.site_id == get_settings().site_default_id
     assert row.org_id == ZERO
-    assert row.created_by == ZERO
+    assert row.created_by is None
     assert len(str(row.visitor_id)) == 36
     assert uuid.UUID(str(row.visitor_id))

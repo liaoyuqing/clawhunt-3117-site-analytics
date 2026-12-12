@@ -2,8 +2,8 @@ COMMAND: python -m pytest -q -rA
 ENV: TEST_DATABASE_URL=postgresql+psycopg://.../site_analytics_test_3117c (password redacted); SALT_AT_REST_KEY=<redacted>
 PG16 server: PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
 
-........................................................................ [ 57%]
-.....................................................                    [100%]
+........................................................................ [ 53%]
+..............................................................           [100%]
 =================================== PASSES ====================================
 __________________________ test_aggregate_day_counts __________________________
 ---------------------------- Captured stderr setup ----------------------------
@@ -61,16 +61,6 @@ PURGE_RECENT_ROWS=1
 PURGE_SECOND_DELETED=0
 PURGE_AUDIT_ROWS=1
 PURGE_IDEMPOTENT=yes
-____________ test_unregistered_site_id_is_rejected_and_not_stored _____________
----------------------------- Captured stderr call -----------------------------
-WARNI [app.api.collect] collect rejected an unregistered site
------------------------------- Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:77 collect rejected an unregistered site
-______________ test_malformed_site_id_is_rejected_and_not_stored ______________
----------------------------- Captured stderr call -----------------------------
-WARNI [app.api.collect] collect rejected an unregistered site
------------------------------- Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:77 collect rejected an unregistered site
 _______________ test_unlisted_origin_is_rejected_and_not_stored _______________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected an unlisted origin
@@ -180,6 +170,8 @@ PASSED tests/test_events.py::test_utm_rejects_control_characters_and_unsafe_symb
 PASSED tests/test_events.py::test_normalize_event_counts_dropped_referrer_and_utm
 PASSED tests/test_events.py::test_normalize_event_never_persists_the_raw_referrer_string
 PASSED tests/test_iam_stub.py::test_iam_stub_is_used_by_default
+PASSED tests/test_iam_stub.py::test_stub_ignores_client_identity_headers
+PASSED tests/test_iam_stub.py::test_stub_has_no_debug_header_code_path
 PASSED tests/test_iam_stub.py::test_iam_remote_mode_returns_501
 PASSED tests/test_iam_stub.py::test_collect_uses_stub_default_context
 PASSED tests/test_key_safety.py::test_key_never_appears_in_logs_or_schema
@@ -188,6 +180,13 @@ PASSED tests/test_log_redaction.py::test_filter_rewrites_percent_arguments_and_k
 PASSED tests/test_log_redaction.py::test_app_installs_filter_on_application_and_uvicorn_loggers
 PASSED tests/test_log_redaction.py::test_filter_redacts_traceback_text
 PASSED tests/test_log_redaction.py::test_collect_does_not_store_or_log_the_forwarded_for
+PASSED tests/test_partitions_offline.py::test_plan_partitions_monthly_for_next_quarter
+PASSED tests/test_partitions_offline.py::test_plan_partitions_without_existing
+PASSED tests/test_partitions_offline.py::test_decide_purge_drop_whole
+PASSED tests/test_partitions_offline.py::test_decide_purge_trim_boundary
+PASSED tests/test_partitions_offline.py::test_decide_purge_keep_recent
+PASSED tests/test_partitions_offline.py::test_decide_purge_idempotent
+PASSED tests/test_partitions_offline.py::test_parity_planner_golden_cases
 PASSED tests/test_pg_schema.py::test_pg_event_columns_are_exactly_seventeen_and_have_no_ip
 PASSED tests/test_pg_schema.py::test_pg_parent_is_partitioned_and_monthly_partitions_match_names
 PASSED tests/test_pg_schema.py::test_pg_purge_audit_table_has_the_expected_columns
@@ -208,9 +207,9 @@ PASSED tests/test_request_guard.py::test_default_and_configured_sites_are_regist
 PASSED tests/test_request_guard.py::test_unregistered_and_malformed_sites_are_refused
 PASSED tests/test_request_guard.py::test_origin_is_reduced_from_header_or_referer
 PASSED tests/test_request_guard.py::test_origin_allowlist_defaults_to_deny
-PASSED tests/test_request_guard.py::test_unregistered_site_id_is_rejected_and_not_stored
-PASSED tests/test_request_guard.py::test_malformed_site_id_is_rejected_and_not_stored
-PASSED tests/test_request_guard.py::test_registered_site_id_is_stored
+PASSED tests/test_request_guard.py::test_arbitrary_site_header_is_ignored
+PASSED tests/test_request_guard.py::test_malformed_site_header_is_ignored
+PASSED tests/test_request_guard.py::test_registered_site_header_is_also_ignored
 PASSED tests/test_request_guard.py::test_unlisted_origin_is_rejected_and_not_stored
 PASSED tests/test_request_guard.py::test_listed_origin_and_referer_are_accepted
 PASSED tests/test_request_guard.py::test_missing_origin_is_rejected_by_default
@@ -281,4 +280,4 @@ PASSED tests/test_visitor.py::test_invalid_ip_is_dropped_not_used
 PASSED tests/test_visitor.py::test_ua_is_truncated_and_control_chars_stripped
 PASSED tests/test_visitor.py::test_forwarded_for_only_trusted_when_enabled
 PASSED tests/test_visitor.py::test_untrusted_header_is_ignored
-125 passed in 31.11s
+134 passed in 31.58s

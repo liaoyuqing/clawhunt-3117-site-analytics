@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("offline_checks.py", "offline_e2e.py")
 COUNT = re.compile(r"OFFLINE (?:CHECKS|E2E) OK \((\d+) checks\)")
 PASSED = re.compile(r"(\d+) passed")
+SKIPPED = re.compile(r"(\d+) skipped")
+OFFLINE_DECISION_TESTS = 7
 
 
 def run(
@@ -85,9 +87,17 @@ def _run() -> int:
     if not matches:
         return fail(outputs, "pytest printed no passed count")
     pytest_passed = f", pytest={matches[-1]} passed"
+    skipped = SKIPPED.findall(combined)
+    skipped_count = int(skipped[-1]) if skipped else 0
 
     for output in outputs:
         sys.stdout.write(output)
+    if mode == "sqlite":
+        print(
+            f"PG-ONLY INTEGRATION TESTS: {skipped_count} "
+            "(require PostgreSQL 16; decision logic covered offline by "
+            f"{OFFLINE_DECISION_TESTS} tests)"
+        )
     print(f"OFFLINE VERIFY OK (mode={mode}, checks={counts[0]}, e2e={counts[1]}{pytest_passed})")
     return 0
 

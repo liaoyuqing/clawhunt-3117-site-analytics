@@ -70,36 +70,34 @@ def test_origin_allowlist_defaults_to_deny():
     assert origin_is_allowed(None, opted_out) is True
 
 
-def test_unregistered_site_id_is_rejected_and_not_stored(client, engine):
-    before = _count(engine)
+def test_arbitrary_site_header_is_ignored(client, engine):
     response = client.post(
         "/api/site/collect",
         headers={**ORIGIN, "X-Site-Id": str(UNKNOWN)},
         json={"event": "page_view"},
     )
-    assert response.status_code == 400
-    assert _count(engine) == before
+    assert response.status_code == 204
+    assert _site_of_last_row(engine) == get_settings().site_default_id
 
 
-def test_malformed_site_id_is_rejected_and_not_stored(client, engine):
-    before = _count(engine)
+def test_malformed_site_header_is_ignored(client, engine):
     response = client.post(
         "/api/site/collect",
         headers={**ORIGIN, "X-Site-Id": "not-a-uuid"},
         json={"event": "page_view"},
     )
-    assert response.status_code == 400
-    assert _count(engine) == before
+    assert response.status_code == 204
+    assert _site_of_last_row(engine) == get_settings().site_default_id
 
 
-def test_registered_site_id_is_stored(client, engine):
+def test_registered_site_header_is_also_ignored(client, engine):
     response = client.post(
         "/api/site/collect",
         headers={**ORIGIN, "X-Site-Id": str(SITE_B)},
         json={"event": "page_view"},
     )
     assert response.status_code == 204
-    assert _site_of_last_row(engine) == SITE_B
+    assert _site_of_last_row(engine) == get_settings().site_default_id
 
 
 def test_unlisted_origin_is_rejected_and_not_stored(client, engine):
