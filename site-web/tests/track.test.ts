@@ -136,9 +136,25 @@ describe('payload', () => {
     expect(blob.type).toBe('text/plain');
   });
 
-  it('writes only the CSRF cookie, never a tracking cookie', () => {
+  it('sends nothing when shouldCollect is false', () => {
+    window.localStorage.setItem('site_analytics_optout', '1');
+    expect(track('page_view')).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(beacon).not.toHaveBeenCalled();
+  });
+
+  it('checks shouldCollect before any network call', () => {
+    define('doNotTrack', '1');
+    let networkTouched = false;
+    fetchMock.mockImplementation(() => { networkTouched = true; return Promise.resolve(); });
+    beacon.mockImplementation(() => { networkTouched = true; return true; });
+    expect(track('page_view')).toBe(false);
+    expect(networkTouched).toBe(false);
+  });
+
+  it('writes no cookie at all', () => {
     expect(document.cookie).toBe('');
     track('cta_click', { cta: 'book-visit' });
-    expect(document.cookie).toMatch(/^site_csrf=[0-9a-f]{64}$/);
+    expect(document.cookie).toBe('');
   });
 });

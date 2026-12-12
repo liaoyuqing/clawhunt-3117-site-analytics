@@ -1,9 +1,9 @@
 """Anonymous visitor ids and a Redis-backed daily salt.
 
 The raw IP and user agent exist only inside visitor_id(); the IP hash and the
-UA hash are computed separately with SHA-256, concatenated with the daily salt,
-and hashed once more with SHA-256.  Neither component hash nor the raw values
-are written to the database, logs or responses.
+UA hash are computed separately with SHA-256, joined with "|" and used as the
+message of HMAC-SHA256 keyed by the daily salt.  Neither component hash nor the
+raw values are written to the database, logs or responses.
 
 The salt is runtime data, not configuration: each UTC day gets a new 32-byte
 random value generated lazily by the first request of that day with
@@ -28,7 +28,9 @@ salt, stores only its ciphertext and fails that request closed (503); it never
 falls back to plaintext or keeps using the old salt.  If the old key is
 configured as SALT_AT_REST_KEY_PREVIOUS, the salt is decrypted and immediately
 re-wrapped with the primary key instead.  If Redis is unavailable the caller
-gets SaltStoreError and the collector fails closed.
+gets SaltStoreError and the collector fails closed with 503; the HKDF path is
+only reachable through the explicit ALLOW_DEGRADED_SALT=1 switch, which is
+meant for single-instance local development.
 
 The AES-256-GCM wrapping key is used only for the static envelope around the
 Redis value.  The daily salt used by ``visitor_id`` is the independently
@@ -155,25 +157,41 @@ def _component_hashes(ip_value: str, ua_value: str) -> tuple[str, str]:
 
 
 def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
-    """HMAC-SHA256(key=daily salt, msg=IP hash + UA hash).
+    """HMAC-SHA256(key=daily salt, msg=IP hash + "|" + UA hash), as a UUID.
 
     Each component is hashed separately with SHA-256, the two 64-character
-    hexadecimal digests are concatenated and used as the HMAC message, keyed
+    hexadecimal digests are joined with "|" and used as the HMAC message, keyed
     by the daily salt.  This meets the IP-hash, UA-hash and daily-salt
     requirement without the rainbow-table weakness of a plain hash.
     The raw IP and user agent live only in this call frame; neither is stored
-    or logged.  The first 16 bytes (128 bits) of the final digest become a
-    standard UUID string, matching the UUID event column.
+    or logged.  The UUID itself is built by derive_visitor_id(), which forces
+    the version/variant bits so the value is a valid UUID; it is an opaque
+    key, not a random v4 identifier.
     """
     ip_value, ua_value = normalize_input(ip_value, ua_value)
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
-    material = ip_hash + ua_hash
-    digest = hmac.new(
-        salt_value.encode("utf-8"),
-        material.encode("utf-8"),
-        hashlib.sha256,
-    ).digest()[:16]
-    return str(uuid.UUID(bytes=digest))
+    return str(derive_visitor_id(salt_value, ip_hash, ua_hash))
+
+
+def derive_visitor_id(salt: bytes | str, ip_hash: str, ua_hash: str) -> uuid.UUID:
+    """Derive the opaque visitor id from the daily salt and both hashes.
+
+    digest = HMAC-SHA256(key=salt, msg=ip_hash + "|" + ua_hash)[:16].  The
+    first 16 bytes of the keyed digest are copied into
+    uuid.UUID(bytes=digest, version=4), which forces the RFC 4122 version and
+    variant bit patterns so PostgreSQL, psycopg and the SQLAlchemy UUID type
+    all accept the value unchanged.  Those bits carry no randomness: the
+    result is an opaque key derived from the daily salt, the IP hash and the UA
+    hash, not a v4 random UUID, and nothing may treat it as one.
+
+    The UUID is produced only here, so the collector, the tests and the
+    offline verifier share one derivation; the event column, the aggregate
+    COUNT(DISTINCT visitor_id) and the summary all compare the same 128 bits.
+    """
+    key = salt.encode("utf-8") if isinstance(salt, str) else salt
+    material = (ip_hash + "|" + ua_hash).encode("utf-8")
+    digest = hmac.new(key, material, hashlib.sha256).digest()[:16]
+    return uuid.UUID(bytes=digest, version=4)
 
 
 def derive_daily_salt(day: date, key: bytes | None = None) -> str:
@@ -410,35 +428,61 @@ class InMemorySaltStore:
 
 
 class DailySaltStore:
-    """Random Redis salt with SETNX, plus an explicit HKDF degraded path."""
+    """The random Redis salt store; there is no implicit HKDF fallback.
+
+    A missing client or cipher, a Redis outage or an undecryptable envelope all
+    raise SaltStoreError.  The collector turns that into a 503, so a
+    multi-instance deployment never silently switches to per-instance HKDF
+    salts (which would make COUNT(DISTINCT visitor_id) incomparable).
+    """
 
     def __init__(self, client=None, cipher: SaltCipher | None = None) -> None:
         self._client = client
         self._cipher = cipher
 
+    def _redis(self) -> RedisSaltStore:
+        if self._client is None or self._cipher is None:
+            raise SaltStoreError("Redis salt store is not configured")
+        return RedisSaltStore(self._client, self._cipher)
+
+    def server_now(self) -> datetime:
+        return self._redis().server_now()
+
     def get_or_create(self, day: date | None = None) -> str:
-        current_day = day or datetime.now(timezone.utc).date()
-        try:
-            if self._client is None or self._cipher is None:
-                raise SaltStoreError("redis salt cache is not configured")
-            return RedisSaltStore(self._client, self._cipher).get_or_create(current_day)
-        except Exception as exc:
-            logger.warning(
-                "[warn] redis unavailable; using derived daily salt "
-                "(degraded, cross-instance consistency not guaranteed)"
-            )
-            return derive_daily_salt(current_day)
+        return self._redis().get_or_create(day)
+
+
+class DegradedSaltStore:
+    """Explicit single-instance development mode (ALLOW_DEGRADED_SALT=1).
+
+    The salt is derived with HKDF from SALT_AT_REST_KEY, so every process that
+    shares the key derives the same daily salt without Redis; visitor
+    continuity still breaks across a key rotation.  This mode is never selected
+    implicitly and announces itself at startup and on construction.
+    """
+
+    def __init__(self, clock=None, key: bytes | None = None) -> None:
+        self._store = DeterministicSaltStore(clock=clock, key=key)
+        logger.warning(
+            "[warn] degraded salt mode: ALLOW_DEGRADED_SALT=1 derives the daily "
+            "salt with HKDF; multi-instance UV is not comparable"
+        )
+
+    def server_now(self) -> datetime:
+        return self._store.server_now()
+
+    def get_or_create(self, day: date | None = None) -> str:
+        return self._store.get_or_create(day)
 
 
 def get_salt_store() -> SaltStore:
-    """Production salt is derived from the required deployment key.
-
-    Redis is no longer on the correctness path; the legacy envelope classes
-    remain available for operators that want an optional cache.
-    """
+    """Random Redis salt by default; HKDF only with ALLOW_DEGRADED_SALT=1."""
+    settings = get_settings()
+    if settings.allow_degraded_salt:
+        return DegradedSaltStore()
     try:
-        require_salt_at_rest_key()
-        url = get_settings().redis_url
+        require_salt_at_rest_key(settings)
+        url = settings.redis_url
         if url.startswith("fakeredis://"):
             import fakeredis
 
@@ -452,9 +496,11 @@ def get_salt_store() -> SaltStore:
                 socket_connect_timeout=1.0,
                 socket_timeout=1.0,
             )
-        cipher = SaltCipher.from_settings()
+        cipher = SaltCipher.from_settings(settings)
     except ConfigError as exc:
         raise SaltStoreError("salt key configuration is invalid") from exc
     except Exception:
+        # No Redis client could be built: fail every request closed (503)
+        # instead of deriving a salt that other instances would not share.
         return DailySaltStore()
     return DailySaltStore(client, cipher)

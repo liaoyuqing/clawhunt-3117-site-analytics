@@ -140,9 +140,10 @@ def store(session: Session, site, ip: str, ua: str, payload: dict, at: datetime 
 
 
 def seed(session: Session) -> None:
-    """Visitor A sees two pages, B only clicks, C only starts the visit funnel."""
+    """A sees two pages, F one page (2 UV, 3 PV), B only clicks, C only starts the funnel."""
     store(session, SITE_UV, "192.0.2.1", "Browser/A", {"event": "page_view", "path": "/"})
     store(session, SITE_UV, "192.0.2.1", "Browser/A", {"event": "page_view", "path": "/pricing"})
+    store(session, SITE_UV, "192.0.2.6", "Browser/F", {"event": "page_view", "path": "/blog"})
     store(session, SITE_UV, "192.0.2.2", "Browser/B", {"event": "cta_click", "props": {"cta": "book"}})
     store(
         session, SITE_UV, "192.0.2.3", "Browser/C",
@@ -259,12 +260,16 @@ def main() -> int:
         expected = str(uuid.UUID(
             bytes=hmac.new(
                 SALT.encode("utf-8"),
-                (ip_hash + ua_hash).encode("utf-8"),
+                (ip_hash + "|" + ua_hash).encode("utf-8"),
                 hashlib.sha256,
-            ).digest()[:16]
+            ).digest()[:16],
+            version=4,
         ))
         check("visitor id is HMAC-SHA256 over separate IP and UA hashes keyed by the salt",
               first == expected and "192.0.2.1" not in first, first)
+        check("visitor id forces the UUID v4 bits as an opaque key",
+              uuid.UUID(first).version == 4 and uuid.UUID(first).variant == uuid.RFC_4122,
+              first)
         check("visitor id changes per component and when the salt rotates",
               visitor_id("192.0.2.9", "Browser/A", SALT) != first
               and visitor_id("192.0.2.1", "Browser/B", SALT) != first
@@ -394,9 +399,22 @@ def main() -> int:
             for row in session.execute(select(SiteAnalyticsDaily)).scalars().all()
         }
         uv_site = daily[SITE_UV]
+        raw_uv = session.execute(
+            select(func.count(func.distinct(SiteAnalyticsEvent.visitor_id))).where(
+                SiteAnalyticsEvent.site_id == SITE_UV,
+                SiteAnalyticsEvent.event_name == "page_view",
+            )
+        ).scalar_one()
         check("UV counts only visitors that produced a page_view",
-              (uv_site.pv, uv_site.uv) == (2, 1),
+              (uv_site.pv, uv_site.uv) == (3, 2),
               f"pv={uv_site.pv} uv={uv_site.uv}")
+        check("two visitors on three page views collapse to UV=2",
+              (uv_site.pv, uv_site.uv, raw_uv) == (3, 2, 2),
+              f"pv={uv_site.pv} uv={uv_site.uv} raw_uv={raw_uv}")
+        uv_first = build_summary(session, DAY, DAY, frozenset({SITE_UV}))["trend"][0]
+        check("summary UV equals COUNT(DISTINCT visitor_id) on raw events",
+              uv_first["uv"] == raw_uv,
+              f"summary_uv={uv_first['uv']} raw_uv={raw_uv}")
         check("page-view metrics and the visit funnel stay separate",
               (uv_site.visit_step_1, uv_site.join_step_1) == (1, 0),
               f"visit_step_1={uv_site.visit_step_1} join_step_1={uv_site.join_step_1}")

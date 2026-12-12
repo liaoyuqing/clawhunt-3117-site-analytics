@@ -125,12 +125,13 @@ def main() -> int:
         and "iam_mode" in config,
     )
     check(
-        "daily salt is HKDF-derived per day from the deployment key",
+        "daily salt is a random Redis value; HKDF exists only behind the degraded switch",
         "derive_daily_salt" in visitor
         and "SALT_KDF_SALT" in visitor
-        and "site-analytics/visitor-salt" in visitor
-        and "HKDF" in visitor
+        and "DegradedSaltStore" in visitor
+        and "ALLOW_DEGRADED_SALT" in config
         and "DeterministicSaltStore" in visitor
+        and "degraded salt mode" in visitor
         and "VISITOR_SALT_SECRET" not in visitor,
     )
     check(
@@ -138,7 +139,9 @@ def main() -> int:
         "hashlib.sha256" in visitor
         and "salt_value" in visitor
         and "_component_hashes" in visitor
-        and "material = ip_hash + ua_hash" in visitor
+        and "derive_visitor_id" in visitor
+        and '(ip_hash + "|" + ua_hash)' in visitor
+        and "uuid.UUID(bytes=digest, version=4)" in visitor
         and "hmac.new" in visitor
         and "hashlib.sha256(ip_value" in visitor
         and "hashlib.sha256(ua_value" in visitor
@@ -197,11 +200,14 @@ def main() -> int:
         "sendBeacon" in track and "'/api/site/collect'" in track and "keepalive" in track,
     )
     check(
-        "track writes only the CSRF cookie, never a tracking cookie",
-        "CSRF_COOKIE" in track
-        and "site_csrf" in track
-        and "document.cookie" in track
-        and "credentials: 'same-origin'" in track,
+        "collector and tracker use no cookie and no CSRF token",
+        "CSRF_COOKIE" not in track
+        and "document.cookie" not in track
+        and "site_csrf" not in track
+        and "site_csrf" not in guard
+        and "csrf_double_submit" not in guard
+        and "sec-fetch-site" in guard
+        and "fetch_metadata_allows" in guard,
     )
     check(
         "summary reads site_analytics_daily and never raw events",
@@ -210,11 +216,13 @@ def main() -> int:
         and "func.sum(SiteAnalyticsDaily.pv)" in summary,
     )
     check(
-        "collector derives the salt from the deployment key",
+        "collector fails closed when the Redis salt is unavailable",
         "SELECT now()" in collect
         and "salt_store.get_or_create(now.date())" in collect
-        and "SALT_KDF_SALT" in visitor
-        and "derive_daily_salt" in visitor,
+        and "SaltStoreError" in collect
+        and "salt_unavailable" in collect
+        and "status_code=503" in collect
+        and "ALLOW_DEGRADED_SALT" in config,
     )
     check(
         "origin guard ignores the opt-out in production",
@@ -328,9 +336,10 @@ def main() -> int:
     expected = str(uuid.UUID(
         bytes=hmac.new(
             day_one.encode("utf-8"),
-            (ip_hash + ua_hash).encode("utf-8"),
+            (ip_hash + "|" + ua_hash).encode("utf-8"),
             hashlib.sha256,
-        ).digest()[:16]
+        ).digest()[:16],
+        version=4,
     ))
     first = visitor_id("198.51.100.7", "Browser/Offline", day_one)
     check(
@@ -411,6 +420,7 @@ def main() -> int:
         str(plan),
     )
     pgddl_script = read("scripts/verify_pg_ddl.py")
+    part_mod = read("app/services/partitions.py")
     check(
         "PostgreSQL-only DDL is compiled offline with the real dialect",
         "postgresql.dialect()" in pgddl_script
@@ -419,6 +429,15 @@ def main() -> int:
         and "PG DDL OK" in pgddl_script
         and "verify_pg_ddl.py" in read("scripts/verify_offline.py"),
         "scripts/verify_pg_ddl.py",
+    )
+    check(
+        "monthly partition names and closed-open bounds match the DDL ranges",
+        "def partition_bounds(" in part_mod
+        and "def partition_name(" in part_mod
+        and "partition_bounds(" in pgddl_script
+        and "no gap and no overlap" in pgddl_script
+        and "closed_open=" in pgddl_script,
+        "app/services/partitions.py partition_bounds",
     )
     check(
         "collector path keeps only the pathname and rejects non-absolute values",

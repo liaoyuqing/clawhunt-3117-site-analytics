@@ -7,6 +7,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -120,8 +121,19 @@ def collect_events(
         salt = salt_store.get_or_create(now.date())
     except SaltStoreError:
         # Fail closed: never derive or reuse a fallback salt when Redis is down.
+        # The JSON body names the cause so an operator (and the test suite) can
+        # tell a salt outage apart from an origin rejection.
         logger.warning("collect could not obtain the daily salt from Redis")
-        return Response(status_code=503, headers={"Retry-After": "1"})
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": {
+                    "code": "salt_unavailable",
+                    "message": "the daily visitor salt could not be read from Redis",
+                }
+            },
+            headers={"Retry-After": "1"},
+        )
     peer_ip = request.client.host if request.client else ""
     ip_value = trusted_client_ip(
         peer_ip, request.headers.get("x-forwarded-for"), settings

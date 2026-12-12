@@ -39,7 +39,6 @@ export interface CollectPayload {
 }
 
 const COLLECT_URL = '/api/site/collect';
-const CSRF_COOKIE = 'site_csrf';
 const VISIT_STEPS: readonly string[] = ['1', '2', 'submit'];
 const JOIN_STEPS: readonly string[] = ['1', '2', '3', 'submit'];
 const FORM_FIELDS: readonly string[] = [
@@ -127,14 +126,12 @@ function validProps<E extends TrackEventName>(event: E, props?: EventPropsMap[E]
 function send(payload: CollectPayload): boolean {
   if (!shouldCollect()) return false;
   const body = JSON.stringify(payload);
-  const token = csrfToken();
   try {
     void fetch(COLLECT_URL, {
       method: 'POST',
       body,
-      headers: { 'Content-Type': 'text/plain', 'X-CSRF-Token': token },
+      headers: { 'Content-Type': 'text/plain' },
       keepalive: true,
-      credentials: 'same-origin',
     });
     return true;
   } catch {
@@ -149,20 +146,6 @@ function send(payload: CollectPayload): boolean {
     return false;
   }
   return false;
-}
-
-function csrfToken(): string {
-  const existing = document.cookie
-    .split('; ')
-    .find((row) => row.startsWith(CSRF_COOKIE + '='));
-  const value = existing ? existing.slice(CSRF_COOKIE.length + 1) : '';
-  if (/^[0-9a-f]{64}$/.test(value)) return value;
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `${CSRF_COOKIE}=${token}; Path=/; SameSite=Strict; Max-Age=86400${secure}`;
-  return token;
 }
 
 export function track<E extends TrackEventName>(event: E, props?: EventPropsMap[E]): boolean {

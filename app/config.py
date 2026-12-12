@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     registered_site_ids: str = ""
     allowed_origins: str = ""
     allow_missing_origin: bool = False
+    # Single-instance development escape hatch: only when the deployment sets
+    # ALLOW_DEGRADED_SALT=1 may the collector derive the daily salt with HKDF
+    # instead of Redis.  It is
+    # deliberately opt-in because HKDF salts are equal on every instance but
+    # cannot preserve visitor continuity across a restart or a key rotation.
+    allow_degraded_salt: bool = False
     # Only trust X-Forwarded-For when the direct peer is in TRUSTED_PROXIES.
     trust_proxy: bool = False
     trusted_proxies: str = ""

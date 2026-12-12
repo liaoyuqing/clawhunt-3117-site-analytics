@@ -23,7 +23,7 @@ Only the dialect changes; there is no second hand-written SQL path.
 
 The same three statements are executed for real by:
 
-- `scripts/offline_e2e.py` on SQLite (44 checks, including the daily-row equals
+- `scripts/offline_e2e.py` on SQLite (47 checks, including the daily-row equals
   summary assertion and the fabricated-partition retention plan);
 - `pytest -q` with `TEST_DATABASE_URL` pointing at a dedicated PostgreSQL 16
 database (159 passed on the captured run), including the partition, purge and

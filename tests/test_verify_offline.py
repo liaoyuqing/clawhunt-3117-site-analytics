@@ -8,7 +8,7 @@ import pytest
 
 from app.config import ConfigError, get_settings
 from app.main import create_app
-from app.services.visitor import DailySaltStore, get_salt_store
+from app.services.visitor import DailySaltStore, SaltStoreError, get_salt_store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,14 +45,16 @@ def test_verify_uses_fakeredis_without_redis_url(monkeypatch, capsys):
     assert "REDIS_URL" not in __import__("os").environ
 
 
-def test_get_salt_store_derives_without_redis(monkeypatch):
+def test_get_salt_store_fails_closed_when_redis_is_unreachable(monkeypatch):
     monkeypatch.setenv("SALT_AT_REST_KEY", "11" * 32)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6390/0")
+    monkeypatch.delenv("ALLOW_DEGRADED_SALT", raising=False)
     get_settings.cache_clear()
     try:
         store = get_salt_store()
         assert isinstance(store, DailySaltStore)
-        salt = store.get_or_create()
-        assert len(bytes.fromhex(salt)) == 32
+        with pytest.raises(SaltStoreError, match="Redis TIME failed"):
+            store.get_or_create()
     finally:
         get_settings.cache_clear()
 

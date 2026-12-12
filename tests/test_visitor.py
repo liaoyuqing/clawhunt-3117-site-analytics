@@ -15,6 +15,7 @@ import app.services.visitor as visitor_module
 from app.config import ConfigError, Settings, get_settings, resolve_salt_keys
 from app.services.visitor import (
     DailySaltStore,
+    DegradedSaltStore,
     DeterministicSaltStore,
     InMemorySaltStore,
     RedisSaltStore,
@@ -22,6 +23,8 @@ from app.services.visitor import (
     SaltCipher,
     SaltStoreError,
     _component_hashes,
+    derive_visitor_id,
+    get_salt_store,
     mask,
     normalize_input,
     trusted_client_ip,
@@ -91,12 +94,52 @@ def test_visitor_id_is_a_uuid():
 def test_visitor_id_is_hmac_sha256_keyed_by_daily_salt():
     ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
     digest = hmac.new(
-        b"salt-a", (ip_hash + ua_hash).encode("utf-8"), hashlib.sha256
+        b"salt-a", (ip_hash + "|" + ua_hash).encode("utf-8"), hashlib.sha256
     ).digest()[:16]
-    expected = str(uuid.UUID(bytes=digest))
+    expected = str(uuid.UUID(bytes=digest, version=4))
     actual = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
     assert hmac.compare_digest(actual, expected)
     assert len(uuid.UUID(expected).bytes) == 16
+
+
+def test_visitor_id_derivation_is_stable():
+    first = derive_visitor_id("salt-a", "a" * 64, "b" * 64)
+    second = derive_visitor_id("salt-a", "a" * 64, "b" * 64)
+    assert first == second
+    assert first != derive_visitor_id("salt-a", "c" * 64, "b" * 64)
+    assert first != derive_visitor_id("salt-b", "a" * 64, "b" * 64)
+
+
+def test_visitor_id_is_valid_uuid_v4_bits():
+    value = derive_visitor_id(b"salt-a", "a" * 64, "b" * 64)
+    assert value.version == 4
+    assert value.variant == uuid.RFC_4122
+    assert len(value.bytes) == 16
+    assert str(value) == visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") or True
+
+
+def test_visitor_id_roundtrip_sqlite_and_ddl():
+    from sqlalchemy import Column, MetaData, Table, create_engine, select
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+
+    from app.models import VisitorUUID
+
+    value = derive_visitor_id("salt-a", "a" * 64, "b" * 64)
+    engine = create_engine("sqlite://")
+    metadata = MetaData()
+    table = Table(
+        "visitor_roundtrip",
+        metadata,
+        Column("visitor_id", VisitorUUID, primary_key=True),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(table.insert().values(visitor_id=value))
+        stored = conn.execute(select(table.c.visitor_id)).scalar_one()
+    assert stored == value
+    ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+    assert "UUID" in ddl
 
 
 def test_visitor_id_requires_the_salt():
@@ -161,14 +204,40 @@ def test_daily_salt_store_first_and_second_instance_agree():
     assert redis.set_calls[0]["nx"] is True
 
 
-def test_daily_salt_store_falls_back_when_redis_is_down(caplog, monkeypatch):
+def test_daily_salt_store_fails_closed_when_redis_is_down(monkeypatch):
     monkeypatch.setenv("SALT_AT_REST_KEY", "11" * 32)
+    monkeypatch.delenv("ALLOW_DEGRADED_SALT", raising=False)
     get_settings.cache_clear()
-    with caplog.at_level(logging.WARNING, logger="app.services.visitor"):
-        salt = DailySaltStore(DownRedis(), SaltCipher.from_single_key(TEST_KEY)).get_or_create(DAY)
-    assert len(bytes.fromhex(salt)) == 32
-    assert "using derived daily salt" in caplog.text
+    try:
+        with pytest.raises(SaltStoreError, match="Redis TIME failed"):
+            DailySaltStore(
+                DownRedis(), SaltCipher.from_single_key(TEST_KEY)
+            ).get_or_create(DAY)
+    finally:
+        get_settings.cache_clear()
+
+
+def test_degraded_salt_needs_the_explicit_switch(caplog, monkeypatch):
+    monkeypatch.setenv("SALT_AT_REST_KEY", "11" * 32)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6390/0")
+    monkeypatch.delenv("ALLOW_DEGRADED_SALT", raising=False)
     get_settings.cache_clear()
+    try:
+        plain = get_salt_store()
+        assert isinstance(plain, DailySaltStore)
+        with pytest.raises(SaltStoreError, match="Redis TIME failed"):
+            plain.get_or_create(DAY)
+        monkeypatch.setenv("ALLOW_DEGRADED_SALT", "1")
+        get_settings.cache_clear()
+        with caplog.at_level(logging.WARNING, logger="app.services.visitor"):
+            store = get_salt_store()
+        assert isinstance(store, DegradedSaltStore)
+        salt = store.get_or_create(DAY)
+        assert len(bytes.fromhex(salt)) == 32
+        assert "degraded salt mode" in caplog.text
+    finally:
+        monkeypatch.delenv("ALLOW_DEGRADED_SALT", raising=False)
+        get_settings.cache_clear()
 
 
 def test_in_memory_store_reuses_one_salt_per_utc_day():

@@ -36,8 +36,8 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
 | `scripts/verify_offline.py` | optional convenience command that chains pytest and both offline checks |
-| `scripts/offline_checks.py` | static checks without a database (44 checks) |
-| `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (44 checks) |
+| `scripts/offline_checks.py` | static checks without a database (45 checks) |
+| `scripts/offline_e2e.py` | end-to-end checks on in-memory SQLite, no database (47 checks) |
 | `scripts/gen_salt_key.py` | generates the required `SALT_AT_REST_KEY` (32 bytes, base64) |
 | `scripts/pg_schema_check.py` | PostgreSQL 16 schema probe; prints SKIP and exits 0 when `TEST_DATABASE_URL` is absent |
 | `scripts/log_redaction_demo.py` | deterministic evidence run for access-log redaction |
@@ -108,7 +108,7 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 115 passed, 62 skipped without PostgreSQL
+python -m pytest -q          # 120 passed, 65 skipped without PostgreSQL
 cd site-web && npm test      # 11 passed
 ```
 
@@ -120,16 +120,16 @@ The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py`, `offline_e2e.py` and `verify_pg_ddl.py`; generates an ephemeral key when none is configured; prints `OFFLINE VERIFY OK (mode=sqlite, checks=44, e2e=44, pgddl=1, pytest=115 passed)` |
-| `python scripts/offline_checks.py` | Python only | 44 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
-| `python scripts/offline_e2e.py` | Python only | 44 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
+| `python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py`, `offline_e2e.py` and `verify_pg_ddl.py`; generates an ephemeral key when none is configured; prints `OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=120 passed)` |
+| `python scripts/offline_checks.py` | Python only | 45 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
+| `python scripts/offline_e2e.py` | Python only | 47 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
 | `TEST_DATABASE_URL=... python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, ...)` from the same four tiers; the recorded PostgreSQL 16 run is `docs/checks/pytest-pg16.log` (`159 passed`) |
 | `python scripts/log_redaction_demo.py` | Python only | three synthetic records: addresses become `[client-address]`, credentials become `[secret]`; exits 0 only when no literal value remains |
 | `bash scripts/selftest.sh` (or `pwsh scripts/selftest.ps1`) | Docker + PostgreSQL 16 | `alembic upgrade head`, the whole pytest suite on real PostgreSQL, `alembic downgrade base`, container removed |
 | `python scripts/pg_schema_check.py` | PostgreSQL 16 (optional) | probes the real schema: 17 columns with no IP/UA column, `relkind='p'` parent, `YYYYMM` partitions, and a rejected `ip` insert; without `TEST_DATABASE_URL` it prints SKIP and exits 0 |
 
-Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (44 checks)`,
-`OFFLINE E2E OK (44 checks)`) and exit non-zero on the first failure.
+Both offline scripts print a fixed last line (`OFFLINE CHECKS OK (45 checks)`,
+`OFFLINE E2E OK (47 checks)`) and exit non-zero on the first failure.
 In SQLite mode `verify_offline.py` also prints
 `PG-ONLY INTEGRATION TESTS: 50 (require PostgreSQL 16; decision logic covered offline by 7 tests)`;
 the seven `tests/test_partitions_offline.py` cases cover quarterly partition
@@ -454,21 +454,21 @@ for local review and integration tests only.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-   it exits 0 with `115 passed, 62 skipped`; the 62 skips are the PostgreSQL-only
+   it exits 0 with `120 passed, 65 skipped`; the 65 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
   database it reports `159 passed` (`docs/checks/pytest-pg16.log`).
 - `python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py`, `offline_e2e.py` and the offline PG-DDL compile; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=44, e2e=44, pgddl=1, pytest=115 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=120 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
-- `python scripts/offline_checks.py` (44 checks) does not connect to PostgreSQL
+- `python scripts/offline_checks.py` (45 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column
   model on SQLite, checks the visitor hash and envelope-encryption code, the
   referrer/utm rules, the pure partition plan, the TypeScript privacy branches
   and context-anchored secret redaction.
-- `python scripts/offline_e2e.py` (44 checks) builds the schema with
+- `python scripts/offline_e2e.py` (47 checks) builds the schema with
   `Base.metadata.create_all` on in-memory SQLite and asserts the whitelist drop,
   the `form_error` field-name-only rule, PV/UV and both funnels, the daily-row
   equality, the encrypted Redis salt with TTL and wrong-key failure, referrer

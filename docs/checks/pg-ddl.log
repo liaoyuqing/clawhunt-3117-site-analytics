@@ -16,4 +16,7 @@ JSONB tables=1 UUID tables=2
 CONSTRAINT CHECKS: props_check=1 unique_daily=1 partitioned_pk=1
 [ok] twelve monthly partition statements match the migration format
 PARTITIONS=site_analytics_event_202611,site_analytics_event_202612,site_analytics_event_202701,site_analytics_event_202702,site_analytics_event_202703,site_analytics_event_202704,site_analytics_event_202705,site_analytics_event_202706,site_analytics_event_202707,site_analytics_event_202708,site_analytics_event_202709,site_analytics_event_202710
-PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=3)
+[ok] each monthly partition covers only its own closed-open month
+[ok] monthly ranges are contiguous: no gap and no overlap
+PARTITION RANGES: closed_open=1 contiguous=1 first=2026-11-01 last_end=2027-11-01
+PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=5)

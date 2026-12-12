@@ -35,6 +35,11 @@ def create_app() -> FastAPI:
     except ConfigError as exc:
         raise ConfigError(f"application startup aborted: {exc}") from exc
     install_log_redaction()
+    if get_settings().allow_degraded_salt:
+        logger.warning(
+            "[warn] degraded salt mode: ALLOW_DEGRADED_SALT=1 derives the daily "
+            "salt with HKDF; multi-instance UV is not comparable"
+        )
     if get_settings().allow_missing_origin and get_settings().app_env not in {"test", "dev"}:
         logger.warning(
             "ALLOW_MISSING_ORIGIN=true ignored because APP_ENV=%s; "

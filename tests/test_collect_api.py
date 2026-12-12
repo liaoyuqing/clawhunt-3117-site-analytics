@@ -167,4 +167,6 @@ def test_redis_salt_failure_returns_503_without_storing(client, engine, monkeypa
     )
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "1"
+    assert response.json()["detail"]["code"] == "salt_unavailable"
+    assert "Redis" in response.json()["detail"]["message"]
     assert _count(engine) == before

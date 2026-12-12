@@ -76,7 +76,11 @@ def main() -> int:
     from sqlalchemy.schema import CreateTable
 
     from app.models import SiteAnalyticsDaily, SiteAnalyticsEvent
-    from app.services.partitions import PARTITION_TABLE, partition_name
+    from app.services.partitions import (
+        PARTITION_TABLE,
+        partition_bounds,
+        partition_name,
+    )
 
     dialect = postgresql.dialect()
     lines: list[str] = ["PG DDL MODE=offline (no database connection)"]
@@ -190,6 +194,26 @@ def main() -> int:
     lines.append(
         "PARTITIONS="
         + ",".join(partition_name(add_months(first, i)) for i in range(12))
+    )
+    bounds = [partition_bounds(add_months(first, offset)) for offset in range(12)]
+    parsed = []
+    for item in statements:
+        match = re.search(r"FROM \('([^']+)'\) TO \('([^']+)'\)", item)
+        parsed.append((match.group(1), match.group(2)))
+    ranges_ok = all(
+        start.isoformat() == frm and end.isoformat() == to and start < end
+        for (start, end), (frm, to) in zip(bounds, parsed)
+    )
+    no_gap_ok = all(
+        bounds[index][1] == bounds[index + 1][0]
+        for index in range(len(bounds) - 1)
+    ) and len({partition_name(bounds[index][0]) for index in range(12)}) == 12
+    checks_ok.extend([ranges_ok, no_gap_ok])
+    expect(ranges_ok, "each monthly partition covers only its own closed-open month")
+    expect(no_gap_ok, "monthly ranges are contiguous: no gap and no overlap")
+    lines.append(
+        "PARTITION RANGES: closed_open=%d contiguous=%d first=%s last_end=%s"
+        % (ranges_ok, no_gap_ok, bounds[0][0], bounds[-1][1])
     )
 
     summary = (

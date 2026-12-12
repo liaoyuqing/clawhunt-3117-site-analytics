@@ -3,28 +3,30 @@
 The collector runs on a public origin, so two independent checks decide
 whether a request may write rows:
 
-* the site id (explicit ``X-Site-Id`` or the default) must be registered in
-  the deployment configuration;
-* an origin taken from ``Origin`` or ``Referer`` must appear in the
-  configured allowlist.  A request with neither header is rejected by default
-  (fail closed); a deployment that accepts privacy extensions and strict
-  referrer policies can set ``ALLOW_MISSING_ORIGIN=true`` explicitly.  A
-  request without an origin still needs a registered site id.
+* the site id (explicit X-Site-Id or the default) must be registered in the
+  deployment configuration;
+* an origin taken from Origin or Referer must appear in the configured
+  allowlist.  When the browser stripped both headers, the request needs
+  Sec-Fetch-Site: same-origin or same-site together with a fetch/beacon
+  Sec-Fetch-Mode; anything else is rejected (fail closed).
 
-Neither check reads the client address or the user agent, so the visitor
-hash keeps its existing semantics.
+There is no cookie, token or double-submit check: the collector never issues
+or reads a cookie, so a hostile subdomain cannot satisfy the guard by setting
+one.  ALLOW_MISSING_ORIGIN remains a local-only opt-out for strict referrer
+policies.  Neither check reads the client address or the user agent, so the
+visitor hash keeps its existing semantics.
 """
 from __future__ import annotations
 
-import hmac
-import re
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from app.config import Settings
 
+
 class UnregisteredSite(ValueError):
     """The header names a site that the deployment does not own."""
+
 
 def registered_sites(settings: Settings) -> frozenset[UUID]:
     """All site ids the deployment accepts, always including the default."""
@@ -34,6 +36,7 @@ def registered_sites(settings: Settings) -> frozenset[UUID]:
         if text:
             values.add(UUID(text))
     return frozenset(values)
+
 
 def request_site_id(header: str | None, settings: Settings) -> UUID:
     """Return a registered site id; raise for malformed or unknown values."""
@@ -46,6 +49,7 @@ def request_site_id(header: str | None, settings: Settings) -> UUID:
     if candidate not in registered_sites(settings):
         raise UnregisteredSite("site id is not registered")
     return candidate
+
 
 def normalize_origin(value: str | None) -> str | None:
     """Reduce an Origin or Referer value to scheme://host[:port]."""
@@ -63,9 +67,11 @@ def normalize_origin(value: str | None) -> str | None:
     suffix = f":{port}" if port else ""
     return f"{parsed.scheme.lower()}://{parsed.hostname.lower()}{suffix}"
 
+
 def request_origin(origin: str | None, referer: str | None) -> str | None:
     """Origin wins over Referer; None means the browser stripped both."""
     return normalize_origin(origin) or normalize_origin(referer)
+
 
 def origin_allowlist(settings: Settings) -> frozenset[str]:
     return frozenset(
@@ -77,6 +83,7 @@ def origin_allowlist(settings: Settings) -> frozenset[str]:
         )
         if origin
     )
+
 
 def origin_is_allowed(origin: str | None, settings: Settings) -> bool:
     """Fail closed on missing headers unless the deployment opts out."""
@@ -90,36 +97,29 @@ def missing_origin_allowed(settings: Settings) -> bool:
     return bool(settings.allow_missing_origin) and settings.app_env in {"test", "dev"}
 
 
-CSRF_COOKIE = "site_csrf"
-CSRF_HEADER = "x-csrf-token"
-CSRF_TOKEN = re.compile(r"^[0-9a-f]{64}$")
+# Fetch metadata replaces the former cookie double-submit.  The collector
+# issues no cookie at all, so a sibling subdomain cannot plant one.
+FETCH_SITE_VALUES = frozenset({"same-origin", "same-site"})
+FETCH_MODE_VALUES = frozenset({"cors", "no-cors"})
 
 
 def fetch_metadata_allows(headers) -> bool:
-    """Same-origin fetch/beacon metadata accepted when Origin is absent."""
+    """Fetch/beacon metadata accepted when the browser stripped Origin.
+
+    same-site covers subdomains of one registrable site; cross-site and an
+    absent header are rejected.  No cookie is consulted.
+    """
     site = (headers.get("sec-fetch-site") or "").strip().lower()
     mode = (headers.get("sec-fetch-mode") or "").strip().lower()
-    return site in {"same-origin", "same-site"} and mode in {"cors", "no-cors"}
-
-
-def csrf_double_submit(request) -> bool:
-    """Accept equal, random 32-byte token in cookie and request header."""
-    cookies = getattr(request, "cookies", {}) or {}
-    cookie = (cookies.get(CSRF_COOKIE) or "").strip().lower()
-    header = (request.headers.get(CSRF_HEADER) or "").strip().lower()
-    return (
-        bool(cookie and header)
-        and CSRF_TOKEN.fullmatch(cookie) is not None
-        and hmac.compare_digest(cookie, header)
-    )
+    return site in FETCH_SITE_VALUES and mode in FETCH_MODE_VALUES
 
 
 def request_is_allowed(request, settings: Settings) -> bool:
-    """Origin allowlist, with explicit same-origin/CSRF fallbacks."""
+    """Origin allowlist, with fetch metadata as the only header-less fallback."""
     origin = request_origin(request.headers.get("origin"), request.headers.get("referer"))
     if origin is not None:
         # A present but unlisted Origin is never rescued by fetch metadata.
         return origin in origin_allowlist(settings)
     if missing_origin_allowed(settings):
         return True
-    return fetch_metadata_allows(request.headers) or csrf_double_submit(request)
+    return fetch_metadata_allows(request.headers)

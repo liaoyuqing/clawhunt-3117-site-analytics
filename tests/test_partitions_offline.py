@@ -1,9 +1,14 @@
 """Pure partition/purge decisions; no PostgreSQL required."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from app.services.partitions import decide_purge_action, plan_partitions
+from app.services.partitions import (
+    decide_purge_action,
+    partition_bounds,
+    partition_name,
+    plan_partitions,
+)
 from app.tasks.purge_old_events import plan_partitions as task_plan_partitions
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -49,6 +54,27 @@ def test_decide_purge_idempotent():
     first = decide_purge_action(PARTITIONS, CUTOFF)
     remaining = [(name, bound) for name, bound in PARTITIONS if name not in first["drop"]]
     assert decide_purge_action(remaining, CUTOFF)["drop"] == []
+
+
+def test_partition_names_and_bounds_cover_twelve_contiguous_months():
+    """Dec to Jan crosses the year and every month is [start, next start)."""
+    starts = [date(2026, 12, 1)]
+    for _ in range(11):
+        starts.append(
+            date(starts[-1].year + (starts[-1].month == 12),
+                 starts[-1].month % 12 + 1, 1)
+        )
+    for day in starts:
+        start, end = partition_bounds(day.replace(day=17))
+        assert start == day
+        assert end.year == (day.year + (day.month == 12))
+        assert end.month == day.month % 12 + 1
+        assert end.day == 1
+        assert partition_name(day) == f"site_analytics_event_{day:%Y%m}"
+    for left, right in zip(starts, starts[1:]):
+        assert partition_bounds(left)[1] == partition_bounds(right)[0]
+    names = {partition_name(day) for day in starts}
+    assert len(names) == 12
 
 
 def test_parity_planner_golden_cases():

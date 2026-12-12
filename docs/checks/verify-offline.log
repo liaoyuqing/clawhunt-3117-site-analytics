@@ -1,4 +1,4 @@
-[verify] SALT_AT_REST_KEY not set; generated an ephemeral key for this offline run (not persisted)
+﻿[verify] SALT_AT_REST_KEY not set; generated an ephemeral key for this offline run (not persisted)
 [verify] REDIS_URL not set; using in-process fakeredis
 OFFLINE VERIFY MODE=sqlite
 [ok] migration declares PARTITION BY RANGE (occurred_at)
@@ -10,7 +10,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] collect route enforces DNT and Sec-GPC server-side
 [ok] summary route requires analytics:read and a site scope
 [ok] S2-IAM is a local stub and the collector works without the service
-[ok] daily salt is HKDF-derived per day from the deployment key
+[ok] daily salt is a random Redis value; HKDF exists only behind the degraded switch
 [ok] visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt
 [ok] log redaction also covers exception tracebacks
 [ok] log secret redaction is context-anchored, not bare hex
@@ -20,9 +20,9 @@ OFFLINE VERIFY MODE=sqlite
 [ok] summary trend UV comes from the daily UV column
 [ok] track honours DNT and GPC before sending
 [ok] track uses sendBeacon with a fetch keepalive fallback
-[ok] track writes only the CSRF cookie, never a tracking cookie
+[ok] collector and tracker use no cookie and no CSRF token
 [ok] summary reads site_analytics_daily and never raw events
-[ok] collector derives the salt from the deployment key
+[ok] collector fails closed when the Redis salt is unavailable
 [ok] origin guard ignores the opt-out in production
 [ok] collector refuses unregistered sites and unlisted origins
 [ok] event whitelist is a pure lookup before the origin guard
@@ -43,9 +43,10 @@ OFFLINE VERIFY MODE=sqlite
 [ok] referrer is reduced to a hostname and utm values are allowlisted
 [ok] purge decision is a pure function: drop expired, trim recent, idempotent
 [ok] PostgreSQL-only DDL is compiled offline with the real dialect
+[ok] monthly partition names and closed-open bounds match the DDL ranges
 [ok] collector path keeps only the pathname and rejects non-absolute values
 [ok] offline entrypoint and PG skip path are present
-OFFLINE CHECKS OK (44 checks)
+OFFLINE CHECKS OK (45 checks)
 [ok] SQLite quick check excludes the implicit rowid column
 [ok] event table exposes exactly the 17 documented columns
 [ok] event table has no raw IP or full user-agent column
@@ -60,6 +61,7 @@ OFFLINE CHECKS OK (44 checks)
 [ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable UUID hash of ip, ua and salt
 [ok] visitor id is HMAC-SHA256 over separate IP and UA hashes keyed by the salt
+[ok] visitor id forces the UUID v4 bits as an opaque key
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates lazily on the next UTC day
@@ -76,6 +78,8 @@ OFFLINE CHECKS OK (44 checks)
 [ok] traceback text is redacted too
 [ok] aggregate_day writes one row per site
 [ok] UV counts only visitors that produced a page_view
+[ok] two visitors on three page views collapse to UV=2
+[ok] summary UV equals COUNT(DISTINCT visitor_id) on raw events
 [ok] page-view metrics and the visit funnel stay separate
 [ok] visit funnel counts follow the seeded steps
 [ok] join funnel counts follow the seeded steps
@@ -90,7 +94,7 @@ OFFLINE CHECKS OK (44 checks)
 [ok] partition bound parsing drives the drop-or-trim decision
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
-OFFLINE E2E OK (44 checks)
+OFFLINE E2E OK (47 checks)
 PG DDL MODE=offline (no database connection)
 [ok] two ORM tables compiled with the postgresql dialect
 JSONB tables=1 UUID tables=2
@@ -109,10 +113,13 @@ JSONB tables=1 UUID tables=2
 CONSTRAINT CHECKS: props_check=1 unique_daily=1 partitioned_pk=1
 [ok] twelve monthly partition statements match the migration format
 PARTITIONS=site_analytics_event_202611,site_analytics_event_202612,site_analytics_event_202701,site_analytics_event_202702,site_analytics_event_202703,site_analytics_event_202704,site_analytics_event_202705,site_analytics_event_202706,site_analytics_event_202707,site_analytics_event_202708,site_analytics_event_202709,site_analytics_event_202710
-PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=3)
-sssss.ssssssssssssss.sssss..........ss.....s....s....................... [ 40%]
-.ssssss..sss..........ssssssss..s..........sssssss.........sssssssss.... [ 81%]
-.................................                                        [100%]
-115 passed, 62 skipped in 0.66s
-PG-ONLY INTEGRATION TESTS: 62 (require PostgreSQL 16; decision logic covered offline by 7 tests)
-OFFLINE VERIFY OK (mode=sqlite, checks=44, e2e=44, pgddl=1, pytest=115 passed)
+[ok] each monthly partition covers only its own closed-open month
+[ok] monthly ranges are contiguous: no gap and no overlap
+PARTITION RANGES: closed_open=1 contiguous=1 first=2026-11-01 last_end=2027-11-01
+PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=5)
+sssss.ssssssssssssss...........ss.....s....sssssssss.................... [ 38%]
+.....ssssss..sss..........ssssssss..s..........sssssss.........sssssssss [ 77%]
+.........................................                                [100%]
+120 passed, 65 skipped in 2.34s
+PG-ONLY INTEGRATION TESTS: 65 (require PostgreSQL 16; decision logic covered offline by 7 tests)
+OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=120 passed)

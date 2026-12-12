@@ -22,6 +22,12 @@ def partition_name(day: date) -> str:
     return f"{PARTITION_TABLE}_{day:%Y%m}"
 
 
+def partition_bounds(day: date) -> tuple[date, date]:
+    """Return the closed-open [start, end) range a monthly child covers."""
+    start = day.replace(day=1)
+    return start, _add_months(start, 1)
+
+
 def _add_months(day: date, months: int) -> date:
     month = day.month - 1 + months
     year = day.year + month // 12
