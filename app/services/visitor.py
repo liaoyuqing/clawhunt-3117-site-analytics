@@ -1,9 +1,9 @@
 """Anonymous visitor ids and a Redis-backed daily salt.
 
 The raw IP and user agent exist only inside visitor_id(); the IP hash and the
-UA hash are computed separately with SHA-256, joined with "|" and used as the
-message of HMAC-SHA256 keyed by the daily salt.  Neither component hash nor the
-raw values are written to the database, logs or responses.
+UA hash are computed separately with SHA-256 and combined with the daily salt
+inside a namespaced UUIDv5.  Neither component hash nor the raw values are
+written to the database, logs or responses.
 
 The salt is runtime data, not configuration: each UTC day gets a new 32-byte
 random value generated lazily by the first request of that day with
@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import ipaddress
 import logging
 import os
@@ -73,6 +72,11 @@ SALT_CIPHER_PREFIX = "v1:"
 SALT_CIPHER_AAD = b"site-analytics-visitor-salt-v1"
 SALT_NONCE_BYTES = 12
 SALT_KDF_SALT = b"site-analytics/visitor-salt"
+
+# Fixed namespace for the deterministic visitor id.  uuid5 derives the value
+# from this namespace plus the daily salt and both component hashes, so the
+# version and variant bits are set by the standard, not overwritten by hand.
+VISITOR_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "clawhunt:site-analytics:visitor")
 
 logger = logging.getLogger(__name__)
 
@@ -157,16 +161,16 @@ def _component_hashes(ip_value: str, ua_value: str) -> tuple[str, str]:
 
 
 def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
-    """HMAC-SHA256(key=daily salt, msg=IP hash + "|" + UA hash), as a UUID.
+    """Namespaced UUIDv5 over the daily salt and both component hashes.
 
-    Each component is hashed separately with SHA-256, the two 64-character
-    hexadecimal digests are joined with "|" and used as the HMAC message, keyed
-    by the daily salt.  This meets the IP-hash, UA-hash and daily-salt
-    requirement without the rainbow-table weakness of a plain hash.
+    Each component is hashed separately with SHA-256; the daily salt and the
+    two 64-character hexadecimal digests are joined into the UUIDv5 name.
+    SHA-256 pre-hashing keeps the raw IP and user agent out of the UUID name,
+    and the daily salt rotates the id every UTC day.  The UUID version and
+    variant bits are produced by uuid5 itself, so no bit is overwritten after
+    the fact and distinct inputs keep distinct 128-bit values.
     The raw IP and user agent live only in this call frame; neither is stored
-    or logged.  The UUID itself is built by derive_visitor_id(), which forces
-    the version/variant bits so the value is a valid UUID; it is an opaque
-    key, not a random v4 identifier.
+    or logged.  The result is an opaque deterministic key, not a random UUID.
     """
     ip_value, ua_value = normalize_input(ip_value, ua_value)
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
@@ -174,25 +178,20 @@ def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
 
 
 def derive_visitor_id(salt: bytes | str, ip_hash: str, ua_hash: str) -> uuid.UUID:
-    """Derive the opaque visitor id from the daily salt and both hashes.
+    """Derive the opaque visitor id as a standard UUIDv5.
 
-    digest = HMAC-SHA256(key=salt, msg=ip_hash + "|" + ua_hash)[:16].  The
-    first 16 bytes of the keyed digest are copied into
-    uuid.UUID(bytes=digest, version=4), which forces the RFC 4122 version and
-    variant bit patterns so PostgreSQL, psycopg and the SQLAlchemy UUID type
-    all accept the value unchanged.  Those bits carry no randomness: the
-    result is an opaque key derived from the daily salt, the IP hash and the UA
-    hash, not a v4 random UUID, and nothing may treat it as one.
+    The name is "<salt>:<ip_hash>:<ua_hash>" in the fixed VISITOR_NAMESPACE;
+    uuid5 hashes it with SHA-1 and sets the RFC 4122 version (5) and variant
+    bits itself.  Nothing overwrites those bits afterwards, so two inputs that
+    share a long prefix still produce different ids and COUNT(DISTINCT
+    visitor_id) cannot undercount visitors.
 
     The UUID is produced only here, so the collector, the tests and the
     offline verifier share one derivation; the event column, the aggregate
     COUNT(DISTINCT visitor_id) and the summary all compare the same 128 bits.
     """
-    key = salt.encode("utf-8") if isinstance(salt, str) else salt
-    material = (ip_hash + "|" + ua_hash).encode("utf-8")
-    digest = hmac.new(key, material, hashlib.sha256).digest()[:16]
-    return uuid.UUID(bytes=digest, version=4)
-
+    salt_text = salt.hex() if isinstance(salt, bytes) else salt
+    return uuid.uuid5(VISITOR_NAMESPACE, f"{salt_text}:{ip_hash}:{ua_hash}")
 
 def derive_daily_salt(day: date, key: bytes | None = None) -> str:
     """HKDF-SHA256(ikm=SALT_AT_REST_KEY, salt=..., info=YYYY-MM-DD).

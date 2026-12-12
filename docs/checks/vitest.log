@@ -1,14 +1,14 @@
 ﻿
 > site-web@0.1.0 test
-> vitest run
+> vitest run --run
 
 
  RUN  v2.1.9 E:/AI接单/Clawhunt/delivery/work/3117/repo-r9/site-web
 
- ✓ tests/track.test.ts (14 tests) 68ms
+ ✓ tests/track.test.ts (16 tests) 101ms
 
  Test Files  1 passed (1)
-      Tests  14 passed (14)
-   Start at  15:11:40
-   Duration  5.91s (transform 65ms, setup 0ms, collect 64ms, tests 68ms, environment 886ms, prepare 150ms)
+      Tests  16 passed (16)
+   Start at  15:39:11
+   Duration  10.55s (transform 101ms, setup 0ms, collect 103ms, tests 101ms, environment 1.34s, prepare 267ms)
 

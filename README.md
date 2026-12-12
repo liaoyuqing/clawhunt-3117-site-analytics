@@ -31,7 +31,7 @@ React + TypeScript + TDesign for `site-web`.  Tests: pytest and Vitest.
 | `alembic/versions/20261211_0001_site_analytics.py` | schema, partitioning, function |
 | `alembic/versions/20261212_0002_purge_audit.py` | purge audit table, independent of the 180-day window |
 | `alembic/versions/20261212_0003_visitor_id_64.py` | intermediate widen to 64-hex SHA-256 (superseded by 0004) |
-| `alembic/versions/20261212_0004_visitor_uuid.py` | final `visitor_id UUID` (128-bit SHA-256 prefix) |
+| `alembic/versions/20261212_0004_visitor_uuid.py` | final `visitor_id UUID` (namespaced UUIDv5 over the SHA-256 component hashes) |
 | `site-web/src/lib/track.ts` | browser `track(event, props)` |
 | `site-web/tests/track.test.ts` | DNT/msDoNotTrack/GPC, whitelist, payload tests |
 | `tests/` | pytest suite; PostgreSQL 16 tests skip when `TEST_DATABASE_URL` is absent |
@@ -108,7 +108,7 @@ The standard path is the project's own test runners, exactly as for any
 FastAPI/PostgreSQL project.  `pytest` is installed by `requirements.txt`:
 
 ```bash
-python -m pytest -q          # 134 passed, 65 skipped without PostgreSQL
+python -m pytest -q          # 135 passed, 65 skipped without PostgreSQL
 cd site-web && npm test      # 11 passed
 ```
 
@@ -120,7 +120,7 @@ The scripts below are optional, not a separate acceptance framework:
 
 | Command | Needs | What it proves |
 | --- | --- | --- |
-| `python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py`, `offline_e2e.py` and `verify_pg_ddl.py`; generates an ephemeral key when none is configured; prints `OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=134 passed)` |
+| `python scripts/verify_offline.py` | Python only | convenience wrapper: runs `pytest -q` (SQLite mode, no PostgreSQL-only cases), then `offline_checks.py`, `offline_e2e.py` and `verify_pg_ddl.py`; generates an ephemeral key when none is configured; prints `OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=135 passed)` |
 | `python scripts/offline_checks.py` | Python only | 45 static invariants: migration SQL and monthly names, 17-column ORM set, whitelist order, privacy branches, PV/UV source, visitor hash, envelope encryption, separate random salt, referrer/utm rules, context-anchored secret redaction, audit-first retention plan |
 | `python scripts/offline_e2e.py` | Python only | 47 end-to-end checks on in-memory SQLite: collector, sanitisation, visitor hash, aggregate, summary funnels, fabricated-partition retention plan, site/origin guards, log redaction |
 | `TEST_DATABASE_URL=... python scripts/verify_offline.py` | Python + PostgreSQL 16 | `MODE=postgres`: the same pytest suite plus both offline tiers, prints `OFFLINE VERIFY OK (mode=postgres, ...)` from the same four tiers; the recorded PostgreSQL 16 run is `docs/checks/pytest-pg16.log` (`159 passed`) |
@@ -184,7 +184,7 @@ hard-coded.
 | `step` | `props.step` | only for `visit_step` / `join_step`, checked against the step whitelist |
 | `field_name` | `props.field` | only for `form_error`; values are discarded |
 | `props` | `props` | closed JSONB: only form_error stores `{"field_name": <whitelisted field>}`; every other event stores `{}`; DB CHECK enforces it |
-| `visitor_id` | server | standard UUID string (36 chars): first 16 bytes of `SHA256(SHA256(ip) + SHA256(ua) + daily_salt)` as a `uuid.UUID`; stored as the UUID column type, not a 32/64-hex string; component hashes are computed separately |
+| `visitor_id` | server | standard UUIDv5 string (36 chars): `uuid5(VISITOR_NAMESPACE, "<daily_salt>:<SHA256(ip)>:<SHA256(ua)>")`; component hashes are computed separately; stored as the UUID column type, not a 32/64-hex string; version/variant bits come from uuid5, never overwritten |
 | `occurred_at` | server | UTC timestamp, partition key |
 
 Not stored: raw IP address, full user-agent string, cookies, form field values,
@@ -218,8 +218,8 @@ is refused even from an allowed origin.  The browser check in
 - No cookie is read or written anywhere in `site-web`; the beacon body carries no
   cookie and the fallback `fetch` uses `credentials: "omit"`.
 - Raw IP and user agent are used only inside `visitor_id()`; each is hashed with
-  SHA-256 separately, the two digests are concatenated with the daily salt, and
-  that string is hashed again with SHA-256.  Neither raw value is persisted, and the collector does
+  SHA-256 separately, then the daily salt and the two hex digests form the name of
+  a namespaced UUIDv5.  Neither raw value is persisted, and the collector does
   not read `X-Forwarded-For`, so a spoofed proxy header cannot merge or split
   visitors.
 - The collector never logs the address, and `install_log_redaction()` (called in
@@ -249,12 +249,14 @@ only; production keeps `false`, and startup logs a WARN when relaxed.
 ```text
 ip_hash    = SHA256(ip)
 ua_hash    = SHA256(user_agent)
-visitor_id = UUID(bytes=SHA256(ip_hash + ua_hash + daily_salt).digest()[:16])  # 128-bit UUID
+visitor_id = uuid5(VISITOR_NAMESPACE, f"{daily_salt}:{ip_hash}:{ua_hash}")  # standard UUIDv5
 ```
 
 The IP hash and the UA hash are computed separately, matching the stated
-"IP hash + UA hash + daily salt" requirement literally.  This is a plain
-one-way SHA-256 construction, not a single hash over `ip|ua`.
+"IP hash + UA hash + daily salt" requirement literally; the three parts form the
+name hashed by `uuid.uuid5()`.  uuid5 sets the RFC 4122 version (5) and variant
+bits itself, so no bit is overwritten after derivation and two inputs that share
+a long prefix still produce different ids.
 The raw IP and user agent live only inside the function call frame and are
 never persisted or logged.
 
@@ -454,14 +456,14 @@ for local review and integration tests only.
   zero calls for non-whitelisted events, the exact beacon payload, and that no
   cookie is written (10 tests).
 - `python -m pytest -q` is the standard first path.  Without `TEST_DATABASE_URL`
-   it exits 0 with `134 passed, 65 skipped`; the 65 skips are the PostgreSQL-only
+   it exits 0 with `135 passed, 65 skipped`; the 65 skips are the PostgreSQL-only
   cases and each skip reason is visible.  With a dedicated PostgreSQL 16
   database it reports `159 passed` (`docs/checks/pytest-pg16.log`).
 - `python scripts/verify_offline.py` is the optional
   convenience entry point.  It chains that same pytest run with
   `offline_checks.py`, `offline_e2e.py` and the offline PG-DDL compile; in SQLite mode it runs no
   PostgreSQL-only case.  It prints
-  `OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=134 passed)`.  With
+  `OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=135 passed)`.  With
   `TEST_DATABASE_URL` it prints `MODE=postgres` and the real pytest count.
 - `python scripts/offline_checks.py` (45 checks) does not connect to PostgreSQL
   or the network; it reads the migration and ORM metadata, builds the 17-column

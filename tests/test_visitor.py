@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import inspect
 import logging
 import uuid
@@ -20,6 +19,7 @@ from app.services.visitor import (
     InMemorySaltStore,
     RedisSaltStore,
     SALT_KEY_PREFIX,
+    VISITOR_NAMESPACE,
     SaltCipher,
     SaltStoreError,
     _component_hashes,
@@ -91,14 +91,11 @@ def test_visitor_id_is_a_uuid():
     assert str(parsed) == value
 
 
-def test_visitor_id_is_hmac_sha256_keyed_by_daily_salt():
+def test_visitor_id_is_uuid5_over_salt_and_component_hashes():
     ip_hash, ua_hash = _component_hashes("192.0.2.10", "ExampleBrowser/1.0")
-    digest = hmac.new(
-        b"salt-a", (ip_hash + "|" + ua_hash).encode("utf-8"), hashlib.sha256
-    ).digest()[:16]
-    expected = str(uuid.UUID(bytes=digest, version=4))
+    expected = str(uuid.uuid5(VISITOR_NAMESPACE, f"salt-a:{ip_hash}:{ua_hash}"))
     actual = visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a")
-    assert hmac.compare_digest(actual, expected)
+    assert actual == expected
     assert len(uuid.UUID(expected).bytes) == 16
 
 
@@ -110,12 +107,23 @@ def test_visitor_id_derivation_is_stable():
     assert first != derive_visitor_id("salt-b", "a" * 64, "b" * 64)
 
 
-def test_visitor_id_is_valid_uuid_v4_bits():
+def test_visitor_id_is_a_standard_uuid_v5():
     value = derive_visitor_id(b"salt-a", "a" * 64, "b" * 64)
-    assert value.version == 4
+    assert value.version == 5
     assert value.variant == uuid.RFC_4122
     assert len(value.bytes) == 16
-    assert str(value) == visitor_id("192.0.2.10", "ExampleBrowser/1.0", "salt-a") or True
+    expected = uuid.uuid5(VISITOR_NAMESPACE, b"salt-a".hex() + ":" + "a" * 64 + ":" + "b" * 64)
+    assert value == expected
+
+
+def test_visitor_id_separates_inputs_that_differ_only_in_the_last_byte():
+    tail_one = "a" * 63 + "b"
+    tail_two = "a" * 63 + "c"
+    first = derive_visitor_id("salt-a", tail_one, "b" * 64)
+    second = derive_visitor_id("salt-a", tail_two, "b" * 64)
+    assert first != second
+    assert derive_visitor_id("salt-a", tail_one, "b" * 64) == first
+    assert uuid.UUID(str(first)).version == 5
 
 
 def test_visitor_id_roundtrip_sqlite_and_ddl():

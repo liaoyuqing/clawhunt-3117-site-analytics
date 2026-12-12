@@ -1,10 +1,4 @@
-﻿python.exe : daily salt was absent from Redis; generated a new one date=2026-12-01
-At line:1 char:543
-+ ... TEXITCODE"; & .\.venv\Scripts\python.exe scripts\offline_e2e.py 2>&1  ...
-+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (daily salt was ...date=2026-12-01:String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
- 
+daily salt was absent from Redis; generated a new one date=2026-12-01
 [ok] SQLite quick check excludes the implicit rowid column
 [ok] event table exposes exactly the 17 documented columns
 [ok] event table has no raw IP or full user-agent column
@@ -18,8 +12,8 @@ At line:1 char:543
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable UUID hash of ip, ua and salt
-[ok] visitor id is HMAC-SHA256 over separate IP and UA hashes keyed by the salt
-[ok] visitor id forces the UUID v4 bits as an opaque key
+[ok] visitor id is a namespaced UUIDv5 over separate IP and UA hashes and the salt
+[ok] visitor id keeps the standard UUIDv5 version bits as an opaque key
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates lazily on the next UTC day

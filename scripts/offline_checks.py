@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import hmac
 import re
 import sys
 import uuid
@@ -45,7 +44,12 @@ def main() -> int:
 
     from app.config import Settings, resolve_salt_keys, salt_key_id
     from app.models import Base
-    from app.services.visitor import SaltCipher, derive_daily_salt, visitor_id
+    from app.services.visitor import (
+        VISITOR_NAMESPACE,
+        SaltCipher,
+        derive_daily_salt,
+        visitor_id,
+    )
     from app.tasks.purge_old_events import plan_partitions
 
     migration = read("alembic/versions/20261211_0001_site_analytics.py")
@@ -135,14 +139,15 @@ def main() -> int:
         and "VISITOR_SALT_SECRET" not in visitor,
     )
     check(
-        "visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt",
+        "visitor id is a namespaced UUIDv5 over the daily salt and both hashes",
         "hashlib.sha256" in visitor
         and "salt_value" in visitor
         and "_component_hashes" in visitor
         and "derive_visitor_id" in visitor
-        and '(ip_hash + "|" + ua_hash)' in visitor
-        and "uuid.UUID(bytes=digest, version=4)" in visitor
-        and "hmac.new" in visitor
+        and "VISITOR_NAMESPACE" in visitor
+        and "uuid.uuid5(VISITOR_NAMESPACE" in visitor
+        and "uuid.UUID(bytes=digest" not in visitor
+        and "version=4" not in visitor
         and "hashlib.sha256(ip_value" in visitor
         and "hashlib.sha256(ua_value" in visitor
         and "ip_value}|{ua_value" not in visitor,
@@ -333,17 +338,10 @@ def main() -> int:
     day_two = "b" * 32
     ip_hash = hashlib.sha256(b"198.51.100.7").hexdigest()
     ua_hash = hashlib.sha256(b"Browser/Offline").hexdigest()
-    expected = str(uuid.UUID(
-        bytes=hmac.new(
-            day_one.encode("utf-8"),
-            (ip_hash + "|" + ua_hash).encode("utf-8"),
-            hashlib.sha256,
-        ).digest()[:16],
-        version=4,
-    ))
+    expected = str(uuid.uuid5(VISITOR_NAMESPACE, f"{day_one}:{ip_hash}:{ua_hash}"))
     first = visitor_id("198.51.100.7", "Browser/Offline", day_one)
     check(
-        "visitor id is a UUID with 16 hash bytes and stable within one daily salt",
+        "visitor id is a UUIDv5 with 16 hash bytes and stable within one daily salt",
         uuid.UUID(first) is not None
         and len(uuid.UUID(first).bytes) == 16
         and visitor_id("198.51.100.7", "Browser/Offline", day_one) == first

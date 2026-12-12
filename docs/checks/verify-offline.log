@@ -1,4 +1,4 @@
-﻿[verify] SALT_AT_REST_KEY not set; generated an ephemeral key for this offline run (not persisted)
+[verify] SALT_AT_REST_KEY not set; generated an ephemeral key for this offline run (not persisted)
 [verify] REDIS_URL not set; using in-process fakeredis
 OFFLINE VERIFY MODE=sqlite
 [ok] migration declares PARTITION BY RANGE (occurred_at)
@@ -11,7 +11,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] summary route requires analytics:read and a site scope
 [ok] S2-IAM is a local stub and the collector works without the service
 [ok] daily salt is a random Redis value; HKDF exists only behind the degraded switch
-[ok] visitor id hashes IP and UA separately, then HMAC-SHA256 with the daily salt
+[ok] visitor id is a namespaced UUIDv5 over the daily salt and both hashes
 [ok] log redaction also covers exception tracebacks
 [ok] log secret redaction is context-anchored, not bare hex
 [ok] purge drops whole partitions before deleting rows
@@ -35,7 +35,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] migration DDL never declares an IP or user-agent column
 [ok] migration names and creates monthly site_analytics_event_YYYYMM children
 [ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
-[ok] visitor id is a UUID with 16 hash bytes and stable within one daily salt
+[ok] visitor id is a UUIDv5 with 16 hash bytes and stable within one daily salt
 [ok] visitor id changes per component and when the daily salt rotates
 [ok] optional Redis envelope is key-id-tagged AES-GCM ciphertext
 [ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
@@ -60,8 +60,8 @@ OFFLINE CHECKS OK (45 checks)
 [ok] utm keeps allowlisted keys, truncates to 64 characters
 [ok] utm control characters and unsafe symbols are rejected
 [ok] visitor id is a stable UUID hash of ip, ua and salt
-[ok] visitor id is HMAC-SHA256 over separate IP and UA hashes keyed by the salt
-[ok] visitor id forces the UUID v4 bits as an opaque key
+[ok] visitor id is a namespaced UUIDv5 over separate IP and UA hashes and the salt
+[ok] visitor id keeps the standard UUIDv5 version bits as an opaque key
 [ok] visitor id changes per component and when the salt rotates
 [ok] daily salt is a 32-byte random value stable within one UTC day
 [ok] daily salt rotates lazily on the next UTC day
@@ -119,7 +119,7 @@ PARTITION RANGES: closed_open=1 contiguous=1 first=2026-11-01 last_end=2027-11-0
 PG DDL OK (tables=2, jsonb=1, uuid=2, partitions=12, checks=5)
 sssss.ssssssssssssss...........ss.....s....sssssssss.................... [ 36%]
 ...................ssssss..sss..........ssssssss..s..........sssssss.... [ 72%]
-.....sssssssss.........................................                  [100%]
-134 passed, 65 skipped in 2.49s
+.....sssssssss..........................................                 [100%]
+135 passed, 65 skipped in 2.51s
 PG-ONLY INTEGRATION TESTS: 65 (require PostgreSQL 16; decision logic covered offline by 7 tests)
-OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=134 passed)
+OFFLINE VERIFY OK (mode=sqlite, checks=45, e2e=47, pgddl=1, pytest=135 passed)

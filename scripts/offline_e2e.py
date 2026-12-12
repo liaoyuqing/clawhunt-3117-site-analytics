@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import io
 import hashlib
-import hmac
 import logging
 import re
 import sys
@@ -58,6 +57,7 @@ from app.services.visitor import (  # noqa: E402
     InMemorySaltStore,
     RedisSaltStore,
     SALT_KEY_PREFIX,
+    VISITOR_NAMESPACE,
     SaltCipher,
     SaltStoreError,
     visitor_id,
@@ -257,18 +257,11 @@ def main() -> int:
               and uuid.UUID(first))
         ip_hash = hashlib.sha256(b"192.0.2.1").hexdigest()
         ua_hash = hashlib.sha256(b"Browser/A").hexdigest()
-        expected = str(uuid.UUID(
-            bytes=hmac.new(
-                SALT.encode("utf-8"),
-                (ip_hash + "|" + ua_hash).encode("utf-8"),
-                hashlib.sha256,
-            ).digest()[:16],
-            version=4,
-        ))
-        check("visitor id is HMAC-SHA256 over separate IP and UA hashes keyed by the salt",
+        expected = str(uuid.uuid5(VISITOR_NAMESPACE, f"{SALT}:{ip_hash}:{ua_hash}"))
+        check("visitor id is a namespaced UUIDv5 over separate IP and UA hashes and the salt",
               first == expected and "192.0.2.1" not in first, first)
-        check("visitor id forces the UUID v4 bits as an opaque key",
-              uuid.UUID(first).version == 4 and uuid.UUID(first).variant == uuid.RFC_4122,
+        check("visitor id keeps the standard UUIDv5 version bits as an opaque key",
+              uuid.UUID(first).version == 5 and uuid.UUID(first).variant == uuid.RFC_4122,
               first)
         check("visitor id changes per component and when the salt rotates",
               visitor_id("192.0.2.9", "Browser/A", SALT) != first

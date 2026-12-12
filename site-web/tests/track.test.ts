@@ -162,6 +162,20 @@ describe('payload', () => {
     expect(networkTouched).toBe(false);
   });
 
+  it('sends nothing when DNT is on and sendBeacon is unavailable', () => {
+    define('doNotTrack', '1');
+    define('sendBeacon', undefined);
+    expect(track('page_view')).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when GPC is on and sendBeacon is unavailable', () => {
+    define('globalPrivacyControl', true);
+    define('sendBeacon', undefined);
+    expect(track('page_view')).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('writes no cookie at all', () => {
     expect(document.cookie).toBe('');
     track('cta_click', { cta: 'book-visit' });
