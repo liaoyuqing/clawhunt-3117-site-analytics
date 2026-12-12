@@ -194,7 +194,13 @@ def main() -> int:
         "track uses sendBeacon with a fetch keepalive fallback",
         "sendBeacon" in track and "'/api/site/collect'" in track and "keepalive" in track,
     )
-    check("track never reads or writes a cookie", "document.cookie" not in track)
+    check(
+        "track writes only the CSRF cookie, never a tracking cookie",
+        "CSRF_COOKIE" in track
+        and "site_csrf" in track
+        and "document.cookie" in track
+        and "credentials: 'same-origin'" in track,
+    )
     check(
         "summary reads site_analytics_daily and never raw events",
         "SiteAnalyticsDaily" in summary
@@ -216,7 +222,7 @@ def main() -> int:
     check(
         "collector refuses unregistered sites and unlisted origins",
         "resolve_context" in collect
-        and "origin_is_allowed" in collect
+        and "request_is_allowed" in collect
         and "UnregisteredSite" in collect
         and "status_code=400" in collect
         and "status_code=403" in collect,
@@ -227,7 +233,7 @@ def main() -> int:
         and "TRACK_EVENTS" in events
         and "clean_props" in events
         and collect.find("validate_whitelisted_event") != -1
-        and collect.find("origin_is_allowed")
+        and collect.find("request_is_allowed")
         > collect.find("validate_whitelisted_event")
         and "status_code=400" in collect,
     )

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import json
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -17,9 +18,8 @@ from app.services.privacy import privacy_opt_out
 from app.services.partitions import ensure_partition
 from app.services.request_guard import (
     UnregisteredSite,
-    origin_is_allowed,
     origin_allowlist,
-    request_origin,
+    request_is_allowed,
 )
 from app.services.visitor import (
     SaltStore,
@@ -51,7 +51,7 @@ def referrer_allowlist(settings: Settings) -> frozenset[str]:
 @router.post("/collect", status_code=204)
 def collect_events(
     request: Request,
-    payload: dict | list[dict] = Body(...),
+    payload: object = Body(default=None),
     session: Session = Depends(get_session),
     salt_store: SaltStore = Depends(get_salt_store),
     x_site_id: str | None = Header(default=None, alias="X-Site-Id"),
@@ -79,6 +79,17 @@ def collect_events(
     except ValueError:
         logger.warning("collect rejected a malformed identity header")
         return Response(status_code=400)
+    if isinstance(payload, (bytes, bytearray)):
+        payload = payload.decode("utf-8", errors="replace")
+    if isinstance(payload, str):
+        # The browser uses text/plain for the keepalive fetch to avoid a
+        # CORS preflight; the body is still JSON.
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return Response(status_code=400)
+    if not isinstance(payload, (dict, list)):
+        return Response(status_code=400)
     items = payload if isinstance(payload, list) else [payload]
     limited = items[: settings.collect_max_batch]
     # Whitelist and props are a pure lookup: decide them before the CSRF
@@ -88,9 +99,8 @@ def collect_events(
         if validate_whitelisted_event(item) is None:
             logger.warning("collect rejected a non-whitelisted event")
             return Response(status_code=400)
-    origin = request_origin(request.headers.get("origin"), request.headers.get("referer"))
-    if not origin_is_allowed(origin, settings):
-        logger.warning("collect rejected an unlisted origin")
+    if not request_is_allowed(request, settings):
+        logger.warning("collect rejected an untrusted origin")
         return Response(status_code=403)
     now = _server_now(session)
     try:

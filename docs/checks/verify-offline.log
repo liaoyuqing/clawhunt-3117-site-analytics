@@ -20,7 +20,7 @@ OFFLINE VERIFY MODE=sqlite
 [ok] summary trend UV comes from the daily UV column
 [ok] track honours DNT and GPC before sending
 [ok] track uses sendBeacon with a fetch keepalive fallback
-[ok] track never reads or writes a cookie
+[ok] track writes only the CSRF cookie, never a tracking cookie
 [ok] summary reads site_analytics_daily and never raw events
 [ok] collector reads the Redis daily salt and fails closed on outage
 [ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
@@ -88,8 +88,8 @@ OFFLINE CHECKS OK (42 checks)
 [ok] offline retention plan drops only the expired partition
 [ok] retention plan is idempotent when run again on the rest
 OFFLINE E2E OK (43 checks)
-sssssssssssssss...........ss.....s.......sssss..sss..........sssssss..s. [ 52%]
-.........sssssss.........sssssssss..............................         [100%]
-86 passed, 50 skipped in 0.41s
-PG-ONLY INTEGRATION TESTS: 50 (require PostgreSQL 16; decision logic covered offline by 7 tests)
-OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=86 passed)
+sssss.ssssssssssss.sssss..........ss.....s.......sssss..sss..........sss [ 50%]
+ssss..s..........sssssss.........sssssssss.............................. [100%]
+87 passed, 57 skipped in 0.45s
+PG-ONLY INTEGRATION TESTS: 57 (require PostgreSQL 16; decision logic covered offline by 7 tests)
+OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=87 passed)

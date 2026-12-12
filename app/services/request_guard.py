@@ -16,6 +16,8 @@ hash keeps its existing semantics.
 """
 from __future__ import annotations
 
+import hmac
+import re
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -81,3 +83,38 @@ def origin_is_allowed(origin: str | None, settings: Settings) -> bool:
     if origin is None:
         return settings.allow_missing_origin
     return origin in origin_allowlist(settings)
+
+
+CSRF_COOKIE = "site_csrf"
+CSRF_HEADER = "x-csrf-token"
+CSRF_TOKEN = re.compile(r"^[0-9a-f]{64}$")
+
+
+def fetch_metadata_allows(headers) -> bool:
+    """Same-origin fetch/beacon metadata accepted when Origin is absent."""
+    site = (headers.get("sec-fetch-site") or "").strip().lower()
+    mode = (headers.get("sec-fetch-mode") or "").strip().lower()
+    return site in {"same-origin", "same-site"} and mode in {"cors", "no-cors"}
+
+
+def csrf_double_submit(request) -> bool:
+    """Accept equal, random 32-byte token in cookie and request header."""
+    cookies = getattr(request, "cookies", {}) or {}
+    cookie = (cookies.get(CSRF_COOKIE) or "").strip().lower()
+    header = (request.headers.get(CSRF_HEADER) or "").strip().lower()
+    return (
+        bool(cookie and header)
+        and CSRF_TOKEN.fullmatch(cookie) is not None
+        and hmac.compare_digest(cookie, header)
+    )
+
+
+def request_is_allowed(request, settings: Settings) -> bool:
+    """Origin allowlist, with explicit same-origin/CSRF fallbacks."""
+    origin = request_origin(request.headers.get("origin"), request.headers.get("referer"))
+    if origin is not None:
+        # A present but unlisted Origin is never rescued by fetch metadata.
+        return origin in origin_allowlist(settings)
+    if settings.allow_missing_origin:
+        return True
+    return fetch_metadata_allows(request.headers) or csrf_double_submit(request)

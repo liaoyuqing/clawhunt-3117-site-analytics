@@ -39,6 +39,7 @@ export interface CollectPayload {
 }
 
 const COLLECT_URL = '/api/site/collect';
+const CSRF_COOKIE = 'site_csrf';
 const VISIT_STEPS: readonly string[] = ['1', '2', 'submit'];
 const JOIN_STEPS: readonly string[] = ['1', '2', '3', 'submit'];
 const FORM_FIELDS: readonly string[] = [
@@ -115,26 +116,42 @@ function validProps<E extends TrackEventName>(event: E, props?: EventPropsMap[E]
 
 function send(payload: CollectPayload): boolean {
   const body = JSON.stringify(payload);
-  try {
-    const blob = new Blob([body], { type: 'application/json' });
-    if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(COLLECT_URL, blob)) {
-      return true;
-    }
-  } catch {
-    // fall through to the fetch keepalive path
-  }
+  const token = csrfToken();
   try {
     void fetch(COLLECT_URL, {
       method: 'POST',
       body,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'text/plain', 'X-CSRF-Token': token },
       keepalive: true,
-      credentials: 'omit',
+      credentials: 'same-origin',
     });
     return true;
   } catch {
+    // Fall through to the beacon fallback; same-origin fetch normally succeeds.
+  }
+  try {
+    const blob = new Blob([body], { type: 'text/plain' });
+    if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(COLLECT_URL, blob)) {
+      return true;
+    }
+  } catch {
     return false;
   }
+  return false;
+}
+
+function csrfToken(): string {
+  const existing = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith(CSRF_COOKIE + '='));
+  const value = existing ? existing.slice(CSRF_COOKIE.length + 1) : '';
+  if (/^[0-9a-f]{64}$/.test(value)) return value;
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${CSRF_COOKIE}=${token}; Path=/; SameSite=Strict; Max-Age=86400${secure}`;
+  return token;
 }
 
 export function track<E extends TrackEventName>(event: E, props?: EventPropsMap[E]): boolean {

@@ -51,6 +51,11 @@ def daily_metrics(session: Session, day: date) -> list:
     return session.execute(daily_metrics_statement(day)).all()
 
 
+def daily_row_id(site_id, day: date) -> uuid.UUID:
+    """Stable UUID for one (site, UTC day), independent of run time."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"site-analytics:{site_id}:{day}")
+
+
 def _upsert(session: Session, values: dict):
     """Build the idempotent upsert for the session dialect."""
     dialect = session.get_bind().dialect.name
@@ -69,7 +74,7 @@ def aggregate_day(session: Session, day: date) -> int:
     rows = daily_metrics(session, day)
     for row in rows:
         values = {
-            "id": uuid.uuid4(),
+            "id": daily_row_id(row.site_id, day),
             "org_id": row.org_id,
             "site_id": row.site_id,
             "day": day,

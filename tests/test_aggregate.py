@@ -1,12 +1,13 @@
 """Daily aggregation counts and idempotency."""
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
 
 from app.models import SiteAnalyticsDaily
-from app.tasks.aggregate_daily import aggregate_day
+from app.tasks.aggregate_daily import aggregate_day, daily_row_id
 from support import SITE_A, add_event
 
 DAY = date(2026, 12, 1)
@@ -56,3 +57,30 @@ def test_aggregate_is_idempotent(db_session):
     row = db_session.execute(select(SiteAnalyticsDaily)).scalar_one()
     assert count == 1
     assert (row.pv, row.uv) == (3, 2)
+
+
+def test_aggregate_day_id_is_deterministic_uuid5(db_session):
+    _seed(db_session)
+    aggregate_day(db_session, DAY)
+    first = db_session.execute(select(SiteAnalyticsDaily)).scalar_one()
+    aggregate_day(db_session, DAY)
+    second = db_session.execute(select(SiteAnalyticsDaily)).scalar_one()
+    expected = uuid.uuid5(uuid.NAMESPACE_URL, f"site-analytics:{SITE_A}:{DAY}")
+    assert first.id == expected
+    assert second.id == expected
+
+
+def test_aggregate_day_is_idempotent_on_conflict(db_session):
+    _seed(db_session)
+    aggregate_day(db_session, DAY)
+    aggregate_day(db_session, DAY)
+    count = db_session.execute(select(func.count()).select_from(SiteAnalyticsDaily)).scalar_one()
+    assert count == 1
+
+
+def test_aggregate_day_conflict_key_is_site_and_day():
+    constraints = {
+        item.name: item for item in SiteAnalyticsDaily.__table__.constraints
+    }
+    unique = constraints["uq_site_analytics_daily_site_day"]
+    assert {column.name for column in unique.columns} == {"site_id", "day"}
