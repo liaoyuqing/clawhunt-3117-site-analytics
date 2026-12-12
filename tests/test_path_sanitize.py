@@ -30,6 +30,7 @@ SITE = uuid.UUID("11111111-1111-4111-8111-111111111111")
         ("?token=SECRET", "/"),
         ("#frag", "/"),
         ("/p%2Fq?token=SECRET", "/p%2Fq"),
+        ("/a//b?x=1", "/a/b"),
     ],
 )
 def test_path_keeps_only_the_pathname(raw, expected):
@@ -40,7 +41,17 @@ def test_path_keeps_only_the_pathname(raw, expected):
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "relative/path", "https://evil.example/a?x=1", "/x\x00y", None],
+    [
+        "",
+        "relative/path",
+        "https://evil.example/a?x=1",
+        "/x\x00y",
+        "/x\x1fy",
+        "/x\x7fy",
+        "/a/../b",
+        "/a/./b",
+        None,
+    ],
 )
 def test_invalid_paths_are_rejected(raw):
     assert sanitize_path(raw) is None

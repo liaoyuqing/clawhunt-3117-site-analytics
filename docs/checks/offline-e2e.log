@@ -1,6 +1,6 @@
 ﻿python.exe : daily salt was absent from Redis; generated a new one date=2026-12-01
-At line:1 char:245
-+ ... _URL=$null; & .\.venv\Scripts\python.exe scripts\offline_e2e.py 2>&1  ...
+At line:1 char:543
++ ... TEXITCODE"; & .\.venv\Scripts\python.exe scripts\offline_e2e.py 2>&1  ...
 +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     + CategoryInfo          : NotSpecified: (daily salt was ...date=2026-12-01:String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError

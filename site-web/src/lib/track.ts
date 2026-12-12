@@ -73,6 +73,9 @@ export function privacyOptOut(): boolean {
 
 export function shouldCollect(): boolean {
   if (privacyOptOut()) return false;
+  if ((navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true) {
+    return false;
+  }
   try {
     return window.localStorage.getItem(OPT_OUT_KEY) !== '1';
   } catch {
@@ -127,25 +130,24 @@ function send(payload: CollectPayload): boolean {
   if (!shouldCollect()) return false;
   const body = JSON.stringify(payload);
   try {
+    if (typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([body], { type: 'text/plain;charset=UTF-8' });
+      if (navigator.sendBeacon(COLLECT_URL, blob)) return true;
+    }
+  } catch {
+    // Fall through to the keepalive fetch below.
+  }
+  try {
     void fetch(COLLECT_URL, {
       method: 'POST',
       body,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       keepalive: true,
     });
     return true;
   } catch {
-    // Fall through to the beacon fallback; same-origin fetch normally succeeds.
-  }
-  try {
-    const blob = new Blob([body], { type: 'text/plain' });
-    if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(COLLECT_URL, blob)) {
-      return true;
-    }
-  } catch {
     return false;
   }
-  return false;
 }
 
 export function track<E extends TrackEventName>(event: E, props?: EventPropsMap[E]): boolean {

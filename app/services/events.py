@@ -78,6 +78,9 @@ def sanitize_path(value: object) -> str | None:
     path = parts.path or "/"
     if not path.startswith("/"):
         return None
+    path = re.sub(r"/{2,}", "/", path)
+    if any(segment in {".", ".."} for segment in path.split("/")):
+        return None
     return path[:MAX_PATH]
 
 
