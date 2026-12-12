@@ -2,8 +2,8 @@ COMMAND: python -m pytest -q -rA
 ENV: TEST_DATABASE_URL=postgresql+psycopg://.../site_analytics_test_3117c (password redacted); SALT_AT_REST_KEY=<redacted>
 PG16 server: PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
 
-........................................................................ [ 60%]
-...............................................                          [100%]
+........................................................................ [ 57%]
+.....................................................                    [100%]
 =================================== PASSES ====================================
 __________________________ test_aggregate_day_counts __________________________
 ---------------------------- Captured stderr setup ----------------------------
@@ -19,38 +19,40 @@ WARNI [app.api.collect] collect rejected a non-whitelisted event
 WARNI [app.api.collect] collect rejected a non-whitelisted event
 WARNI [app.api.collect] collect rejected a non-whitelisted event
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
 ________________ test_form_error_with_unknown_field_is_dropped ________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected a non-whitelisted event
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
 _____________ test_redis_salt_failure_returns_503_without_storing _____________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect could not obtain the daily salt from Redis
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:99 collect could not obtain the daily salt from Redis
+WARNING  app.api.collect:collect.py:100 collect could not obtain the daily salt from Redis
 _________________ test_whitelist_rejects_before_origin_check __________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected a non-whitelisted event
 WARNI [app.api.collect] collect rejected a non-whitelisted event
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
 ______________________ test_iam_remote_mode_returns_501 _______________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected because the S2-IAM adapter is not implemented
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:73 collect rejected because the S2-IAM adapter is not implemented
+WARNING  app.api.collect:collect.py:74 collect rejected because the S2-IAM adapter is not implemented
 ____________ test_collect_does_not_store_or_log_the_forwarded_for _____________
 ---------------------------- Captured stderr call -----------------------------
 INFO  [app.api.collect] access client=[client-address] xff=[client-address]
+INFO  [app.api.collect] collect ip_invalid=1
 INFO  [app.api.collect] collect stored=1 received=1 dropped_events=0 referrer_dropped=0 utm_dropped=0
 ------------------------------ Captured log call ------------------------------
 INFO     app.api.collect:test_log_redaction.py:58 access client=[client-address] xff=[client-address]
-INFO     app.api.collect:collect.py:131 collect stored=1 received=1 dropped_events=0 referrer_dropped=0 utm_dropped=0
+INFO     app.api.collect:collect.py:107 collect ip_invalid=1
+INFO     app.api.collect:collect.py:137 collect stored=1 received=1 dropped_events=0 referrer_dropped=0 utm_dropped=0
 ______ test_real_purge_drops_expired_and_keeps_recent_then_is_idempotent ______
 ---------------------------- Captured stdout call -----------------------------
 PURGE_EXPIRED_PARTITION=site_analytics_event_202505
@@ -63,22 +65,22 @@ ____________ test_unregistered_site_id_is_rejected_and_not_stored _____________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected an unregistered site
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:76 collect rejected an unregistered site
+WARNING  app.api.collect:collect.py:77 collect rejected an unregistered site
 ______________ test_malformed_site_id_is_rejected_and_not_stored ______________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected an unregistered site
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:76 collect rejected an unregistered site
+WARNING  app.api.collect:collect.py:77 collect rejected an unregistered site
 _______________ test_unlisted_origin_is_rejected_and_not_stored _______________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected an unlisted origin
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:92 collect rejected an unlisted origin
+WARNING  app.api.collect:collect.py:93 collect rejected an unlisted origin
 _________________ test_missing_origin_is_rejected_by_default __________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.api.collect] collect rejected an unlisted origin
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:92 collect rejected an unlisted origin
+WARNING  app.api.collect:collect.py:93 collect rejected an unlisted origin
 _________________ test_allow_missing_origin_warns_at_startup __________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.main] CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
@@ -88,71 +90,71 @@ ___________________ test_envelope_key_is_not_the_daily_salt ___________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ________ test_previous_key_reads_and_is_rewrapped_with_the_current_key ________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ____ test_both_keys_mismatch_regenerates_with_no_plaintext_and_returns_503 ____
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 WARNI [app.api.collect] collect could not obtain the daily salt from Redis
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
-WARNING  app.api.collect:collect.py:99 collect could not obtain the daily salt from Redis
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.api.collect:collect.py:100 collect could not obtain the daily salt from Redis
 _______________ test_override_mode_still_stores_ciphertext_only _______________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ____________________ test_salt_regenerated_when_redis_lost ____________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 _________ test_redis_store_writes_an_encrypted_envelope_not_the_salt __________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ___________________ test_salt_rotates_without_any_scheduler ___________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-02
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-02
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-02
 ________________________ test_salt_key_is_date_scoped _________________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ___________________ test_stale_previous_day_key_is_ignored ____________________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ________ test_redis_dump_cannot_be_decrypted_without_the_wrapping_key _________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ________ test_unknown_key_id_regenerates_the_day_salt_and_fails_closed ________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 _________ test_previous_override_key_is_rewrapped_to_the_primary_key __________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 __________ test_redis_ttl_is_at_least_one_second_at_the_utc_boundary __________
 ---------------------------- Captured stderr call -----------------------------
 WARNI [app.services.visitor] daily salt was absent from Redis; generated a new one date=2026-12-01
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 =========================== short test summary info ===========================
 PASSED tests/test_aggregate.py::test_aggregate_day_counts
 PASSED tests/test_aggregate.py::test_uv_counts_only_page_view_visitors
@@ -251,6 +253,8 @@ PASSED tests/test_summary.py::test_summary_rejects_range_over_366_days
 PASSED tests/test_summary.py::test_summary_requires_analytics_role
 PASSED tests/test_summary.py::test_summary_matches_the_daily_row_it_reads
 PASSED tests/test_summary.py::test_summary_ignores_events_newer_than_the_last_aggregate
+PASSED tests/test_verify_offline.py::test_verify_offline_generates_ephemeral_key
+PASSED tests/test_verify_offline.py::test_production_startup_still_requires_key
 PASSED tests/test_visitor.py::test_visitor_id_is_a_uuid
 PASSED tests/test_visitor.py::test_visitor_id_is_128_bit_hash
 PASSED tests/test_visitor.py::test_visitor_id_stable_and_changes_per_component
@@ -273,4 +277,8 @@ PASSED tests/test_visitor.py::test_redis_store_reuses_an_existing_envelope_witho
 PASSED tests/test_visitor.py::test_redis_unavailable_raises_instead_of_switching_salt
 PASSED tests/test_visitor.py::test_salt_is_runtime_redis_data_never_an_env_secret
 PASSED tests/test_visitor.py::test_mask_hides_the_raw_value
-119 passed in 34.60s
+PASSED tests/test_visitor.py::test_invalid_ip_is_dropped_not_used
+PASSED tests/test_visitor.py::test_ua_is_truncated_and_control_chars_stripped
+PASSED tests/test_visitor.py::test_forwarded_for_only_trusted_when_enabled
+PASSED tests/test_visitor.py::test_untrusted_header_is_ignored
+125 passed in 31.11s

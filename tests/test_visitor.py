@@ -19,6 +19,8 @@ from app.services.visitor import (
     SaltStoreError,
     _component_hashes,
     mask,
+    normalize_input,
+    trusted_client_ip,
     visitor_id,
 )
 
@@ -307,3 +309,27 @@ def test_mask_hides_the_raw_value():
     assert mask(raw) != raw
     assert len(mask(raw)) == 8
     assert mask("") == "-"
+
+
+def test_invalid_ip_is_dropped_not_used():
+    assert normalize_input("not-an-ip", "UA") == ("", "UA")
+    assert visitor_id("not-an-ip", "UA", "salt-a") == visitor_id("", "UA", "salt-a")
+
+
+def test_ua_is_truncated_and_control_chars_stripped():
+    ip, ua = normalize_input("192.0.2.10", "  A\x00B\n  C  ")
+    assert ip == "192.0.2.10"
+    assert ua == "AB C"
+    assert len(normalize_input("192.0.2.10", "x" * 600)[1]) == 512
+
+
+def test_forwarded_for_only_trusted_when_enabled():
+    trusted = Settings(trust_proxy=True, trusted_proxies="10.0.0.0/8")
+    assert trusted_client_ip("10.1.2.3", "203.0.113.9", trusted) == "203.0.113.9"
+    off = Settings(trust_proxy=False, trusted_proxies="10.0.0.0/8")
+    assert trusted_client_ip("10.1.2.3", "203.0.113.9", off) == "10.1.2.3"
+
+
+def test_untrusted_header_is_ignored():
+    settings = Settings(trust_proxy=True, trusted_proxies="10.0.0.0/8")
+    assert trusted_client_ip("192.0.2.44", "203.0.113.9", settings) == "192.0.2.44"

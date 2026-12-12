@@ -1,1 +1,93 @@
-OFFLINE VERIFY FAILED (SALT_AT_REST_KEY: SALT_AT_REST_KEY is required: set a 32-byte key (64 hex characters or base64) in the environment; generate one with `python scripts/gen_salt_key.py --dotenv`)
+[verify] SALT_AT_REST_KEY not set; generated an ephemeral key for this offline run (not persisted)
+OFFLINE VERIFY MODE=sqlite
+[ok] migration declares PARTITION BY RANGE (occurred_at)
+[ok] migration creates site_analytics_daily with its unique key
+[ok] migration defines the monthly partition helper
+[ok] ORM columns contain no raw IP or user-agent field
+[ok] event whitelist and step whitelists are declared
+[ok] form_error keeps only an allowlisted field name
+[ok] collect route enforces DNT and Sec-GPC server-side
+[ok] summary route requires analytics:read and a site scope
+[ok] S2-IAM is a local stub and the collector works without the service
+[ok] daily salt is per-day runtime data stored in Redis
+[ok] visitor id hashes IP and UA separately, then SHA-256 with the daily salt
+[ok] log redaction also covers exception tracebacks
+[ok] log secret redaction is context-anchored, not bare hex
+[ok] purge drops whole partitions before deleting rows
+[ok] CLI exposes aggregate and purge commands
+[ok] daily UV counts distinct page_view visitors only
+[ok] summary trend UV comes from the daily UV column
+[ok] track honours DNT and GPC before sending
+[ok] track uses sendBeacon with a fetch keepalive fallback
+[ok] track never reads or writes a cookie
+[ok] summary reads site_analytics_daily and never raw events
+[ok] collector reads the Redis daily salt and fails closed on outage
+[ok] origin guard fails closed unless ALLOW_MISSING_ORIGIN is explicit
+[ok] collector refuses unregistered sites and unlisted origins
+[ok] event whitelist is a pure lookup before the origin guard
+[ok] site registry and origin allowlist are configuration, not constants
+[ok] startup installs log redaction for client addresses
+[ok] no third-party analytics SDK is referenced
+[ok] Redis/AES-GCM dependencies and the required environment keys are declared
+[ok] offline_e2e imports the purge task and visitor store
+[ok] real PG purge test drops an expired partition and reruns idempotently
+[ok] migration DDL never declares an IP or user-agent column
+[ok] migration names and creates monthly site_analytics_event_YYYYMM children
+[ok] ORM create_all yields exactly 17 columns with no IP or user-agent field
+[ok] visitor id is a UUID with 16 hash bytes and stable within one daily salt
+[ok] visitor id changes per component and when the daily salt rotates
+[ok] Redis salt is stored as a key-id-tagged AES-GCM envelope, never plaintext
+[ok] SALT_AT_REST_KEY is required, separate from DATABASE_URL, and validated at startup
+[ok] daily salt is random, 32 bytes, and not derived from the wrapping key
+[ok] referrer is reduced to a hostname and utm values are allowlisted
+[ok] purge decision is a pure function: drop expired, trim recent, idempotent
+[ok] offline entrypoint and PG skip path are present
+OFFLINE CHECKS OK (42 checks)
+[ok] SQLite quick check excludes the implicit rowid column
+[ok] event table exposes exactly the 17 documented columns
+[ok] event table has no raw IP or full user-agent column
+[ok] daily table keeps a unique key on (site_id, day)
+[ok] non-whitelisted events and steps are dropped before insert
+[ok] form_error stores the field name and never the field value
+[ok] payload is sanitised before storage
+[ok] query strings never reach the path column
+[ok] referrer keeps only the hostname, not userinfo, port or query
+[ok] invalid, IP-literal or unlisted referrers are dropped to empty
+[ok] utm keeps allowlisted keys, truncates to 64 characters
+[ok] utm control characters and unsafe symbols are rejected
+[ok] visitor id is a stable UUID hash of ip, ua and salt
+[ok] visitor id is SHA-256 over separate IP and UA hashes plus the salt
+[ok] visitor id changes per component and when the salt rotates
+[ok] daily salt is a 32-byte random value stable within one UTC day
+[ok] daily salt rotates lazily on the next UTC day
+[ok] Redis stores a key-id-tagged AES-GCM envelope with TTL to next UTC midnight plus 60s
+[ok] a Redis dump cannot be decrypted without the wrapping key
+[ok] Redis outage raises SaltStoreError instead of switching salt
+[ok] server-side privacy signals are parsed independently
+[ok] registered site ids are required, the default stays accepted
+[ok] unregistered or malformed site ids are refused before storage
+[ok] origin allowlist fails closed on missing headers
+[ok] an empty origin allowlist denies every present origin
+[ok] log records redact client addresses and X-Forwarded-For
+[ok] traceback text is redacted too
+[ok] aggregate_day writes one row per site
+[ok] UV counts only visitors that produced a page_view
+[ok] page-view metrics and the visit funnel stay separate
+[ok] visit funnel counts follow the seeded steps
+[ok] join funnel counts follow the seeded steps
+[ok] the daily upsert is idempotent
+[ok] summary trend equals the daily row, not raw events
+[ok] summary keeps the two funnels apart
+[ok] summary funnel counts equal the daily row columns
+[ok] visit funnel is 3 steps and join funnel is 4 steps
+[ok] summary ignores raw events added after the daily aggregate
+[ok] empty days are filled with zeros
+[ok] retention keeps 180 days and rejects a zero window
+[ok] partition bound parsing drives the drop-or-trim decision
+[ok] offline retention plan drops only the expired partition
+[ok] retention plan is idempotent when run again on the rest
+OFFLINE E2E OK (43 checks)
+sssssssssssssss.........ss.....ssssss..sss..........sssssss..s.......... [ 57%]
+sssssss.........sssssssss............................                    [100%]
+75 passed, 50 skipped in 0.32s
+OFFLINE VERIFY OK (mode=sqlite, checks=42, e2e=43, pytest=75 passed)

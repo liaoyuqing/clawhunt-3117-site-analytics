@@ -1,57 +1,57 @@
 COMMAND: python -m pytest -q -rA
 ENV: TEST_DATABASE_URL unset; SALT_AT_REST_KEY=<redacted>
 
-sssssssssssssss.........ss.....ssssss..sss..........sssssss..s.......... [ 60%]
-sssssss.........sssssssss......................                          [100%]
+sssssssssssssss.........ss.....ssssss..sss..........sssssss..s.......... [ 57%]
+sssssss.........sssssssss............................                    [100%]
 =================================== PASSES ====================================
 _________________ test_whitelist_rejects_before_origin_check __________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
-WARNING  app.api.collect:collect.py:88 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
+WARNING  app.api.collect:collect.py:89 collect rejected a non-whitelisted event
 _________________ test_allow_missing_origin_warns_at_startup __________________
 ------------------------------ Captured log call ------------------------------
 WARNING  app.main:main.py:39 CSRF protection relaxed: ALLOW_MISSING_ORIGIN=true accepts requests without Origin/Referer; local development only
 ___________________ test_envelope_key_is_not_the_daily_salt ___________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ________ test_previous_key_reads_and_is_rewrapped_with_the_current_key ________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ____ test_both_keys_mismatch_regenerates_with_no_plaintext_and_returns_503 ____
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
-WARNING  app.api.collect:collect.py:99 collect could not obtain the daily salt from Redis
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.api.collect:collect.py:100 collect could not obtain the daily salt from Redis
 _______________ test_override_mode_still_stores_ciphertext_only _______________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ____________________ test_salt_regenerated_when_redis_lost ____________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 _________ test_redis_store_writes_an_encrypted_envelope_not_the_salt __________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ___________________ test_salt_rotates_without_any_scheduler ___________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-02
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-02
 ________________________ test_salt_key_is_date_scoped _________________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ___________________ test_stale_previous_day_key_is_ignored ____________________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ________ test_redis_dump_cannot_be_decrypted_without_the_wrapping_key _________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 ________ test_unknown_key_id_regenerates_the_day_salt_and_fails_closed ________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 _________ test_previous_override_key_is_rewrapped_to_the_primary_key __________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 __________ test_redis_ttl_is_at_least_one_second_at_the_utc_boundary __________
 ------------------------------ Captured log call ------------------------------
-WARNING  app.services.visitor:visitor.py:283 daily salt was absent from Redis; generated a new one date=2026-12-01
+WARNING  app.services.visitor:visitor.py:336 daily salt was absent from Redis; generated a new one date=2026-12-01
 =========================== short test summary info ===========================
 PASSED tests/test_collect_order.py::test_whitelist_rejects_before_origin_check
 PASSED tests/test_events.py::test_referrer_keeps_only_the_hostname
@@ -100,6 +100,8 @@ PASSED tests/test_sql_dialects.py::test_daily_aggregate_compiles_identically_for
 PASSED tests/test_sql_dialects.py::test_summary_trend_compiles_identically_for_both_dialects
 PASSED tests/test_sql_dialects.py::test_summary_funnel_totals_compile_identically_for_both_dialects
 PASSED tests/test_sql_dialects.py::test_occurred_at_range_enables_partition_pruning_in_both_dialects
+PASSED tests/test_verify_offline.py::test_verify_offline_generates_ephemeral_key
+PASSED tests/test_verify_offline.py::test_production_startup_still_requires_key
 PASSED tests/test_visitor.py::test_visitor_id_is_a_uuid
 PASSED tests/test_visitor.py::test_visitor_id_is_128_bit_hash
 PASSED tests/test_visitor.py::test_visitor_id_stable_and_changes_per_component
@@ -122,6 +124,10 @@ PASSED tests/test_visitor.py::test_redis_store_reuses_an_existing_envelope_witho
 PASSED tests/test_visitor.py::test_redis_unavailable_raises_instead_of_switching_salt
 PASSED tests/test_visitor.py::test_salt_is_runtime_redis_data_never_an_env_secret
 PASSED tests/test_visitor.py::test_mask_hides_the_raw_value
+PASSED tests/test_visitor.py::test_invalid_ip_is_dropped_not_used
+PASSED tests/test_visitor.py::test_ua_is_truncated_and_control_chars_stripped
+PASSED tests/test_visitor.py::test_forwarded_for_only_trusted_when_enabled
+PASSED tests/test_visitor.py::test_untrusted_header_is_ignored
 SKIPPED [1] tests/test_aggregate.py:27: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_aggregate.py:37: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_aggregate.py:51: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
@@ -169,4 +175,4 @@ SKIPPED [1] tests/test_summary.py:116: TEST_DATABASE_URL is not set; PostgreSQL 
 SKIPPED [1] tests/test_summary.py:125: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_summary.py:145: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
 SKIPPED [1] tests/test_summary.py:179: TEST_DATABASE_URL is not set; PostgreSQL 16 checks are optional
-69 passed, 50 skipped in 1.93s
+75 passed, 50 skipped in 0.29s

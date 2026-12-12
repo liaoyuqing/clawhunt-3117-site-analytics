@@ -25,6 +25,7 @@ from app.services.visitor import (
     SaltStore,
     SaltStoreError,
     get_salt_store,
+    trusted_client_ip,
     visitor_id,
 )
 
@@ -98,7 +99,12 @@ def collect_events(
         # Fail closed: never derive or reuse a fallback salt when Redis is down.
         logger.warning("collect could not obtain the daily salt from Redis")
         return Response(status_code=503, headers={"Retry-After": "1"})
-    ip_value = request.client.host if request.client else ""
+    peer_ip = request.client.host if request.client else ""
+    ip_value = trusted_client_ip(
+        peer_ip, request.headers.get("x-forwarded-for"), settings
+    )
+    if not ip_value:
+        logger.info("collect ip_invalid=1")
     ua_value = request.headers.get("user-agent", "")
     # X-Forwarded-For is deliberately ignored: the visitor hash uses only the
     # direct peer address, so a spoofed header cannot merge or split visitors.

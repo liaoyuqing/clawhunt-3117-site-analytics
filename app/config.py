@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     registered_site_ids: str = ""
     allowed_origins: str = ""
     allow_missing_origin: bool = False
+    # Only trust X-Forwarded-For when the direct peer is in TRUSTED_PROXIES.
+    trust_proxy: bool = False
+    trusted_proxies: str = ""
     # APScheduler daily aggregate job; false for tests/operator-managed runs.
     aggregation_enabled: bool = True
     analytics_retention_days: int = Field(default=180, ge=1, le=3650)

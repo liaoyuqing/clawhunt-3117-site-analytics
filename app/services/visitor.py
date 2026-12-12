@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import logging
 import os
 import secrets
@@ -61,6 +62,8 @@ SALT_CIPHER_AAD = b"site-analytics-visitor-salt-v1"
 SALT_NONCE_BYTES = 12
 
 logger = logging.getLogger(__name__)
+
+UA_MAX_LENGTH = 512
 
 # Process-local counter exposed for tests and diagnostics.  A fresh daily salt
 # is created on the first request of the UTC day and again if Redis lost the
@@ -83,6 +86,55 @@ class SaltStoreError(RuntimeError):
     """The Redis salt store is unavailable or returned no usable value."""
 
 
+def normalize_input(ip_value: str, ua_value: str) -> tuple[str, str]:
+    """Validate/limit collector inputs before hashing.
+
+    The IP is parsed with the stdlib; an invalid value becomes empty so it can
+    never be used as an attacker-chosen hash component.  The UA is stripped of
+    control characters, whitespace-normalised and capped at 512 characters.
+    These are collector inputs, not authenticated identities.
+    """
+    raw_ip = (ip_value or "").strip()
+    try:
+        ip = str(ipaddress.ip_address(raw_ip)) if raw_ip else ""
+    except ValueError:
+        ip = ""
+    raw_ua = "".join(
+        ch for ch in (ua_value or "") if ch >= " " and ch != "\x7f"
+    )
+    ua = " ".join(raw_ua.split())[:UA_MAX_LENGTH]
+    return ip, ua
+
+
+def _trusted_networks(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    networks = []
+    for part in (raw or "").split(","):
+        text = part.strip()
+        if not text:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def trusted_client_ip(peer: str, forwarded: str | None, settings: Settings) -> str:
+    """Use X-Forwarded-For only for a configured trusted proxy peer."""
+    normalized_peer, _ = normalize_input(peer, "")
+    if not settings.trust_proxy or not normalized_peer:
+        return normalized_peer
+    try:
+        address = ipaddress.ip_address(normalized_peer)
+    except ValueError:
+        return normalized_peer
+    if not any(address in network for network in _trusted_networks(settings.trusted_proxies)):
+        return normalized_peer
+    first = (forwarded or "").split(",")[0].strip()
+    candidate, _ = normalize_input(first, "")
+    return candidate or normalized_peer
+
+
 def _component_hashes(ip_value: str, ua_value: str) -> tuple[str, str]:
     """Return SHA-256 hex digests of the IP and the UA, computed separately."""
     return (
@@ -102,6 +154,7 @@ def visitor_id(ip_value: str, ua_value: str, salt_value: str) -> str:
     or logged.  The first 16 bytes (128 bits) of the final digest become a
     standard UUID string, matching the UUID event column.
     """
+    ip_value, ua_value = normalize_input(ip_value, ua_value)
     ip_hash, ua_hash = _component_hashes(ip_value, ua_value)
     material = ip_hash + ua_hash + salt_value
     digest = hashlib.sha256(material.encode("utf-8")).digest()[:16]

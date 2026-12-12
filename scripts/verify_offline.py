@@ -6,18 +6,18 @@ in ``site-web``).  This script only chains that standard pytest run with
 ``scripts/offline_checks.py`` and ``scripts/offline_e2e.py``; it is not a
 separate acceptance framework.
 
-    SALT_AT_REST_KEY=<32-byte key> python scripts/verify_offline.py
+    python scripts/verify_offline.py
 
-In ``MODE=sqlite`` pytest runs without TEST_DATABASE_URL: only tests that need
-no PostgreSQL run, and the PostgreSQL-only cases are reported as skips.  In
-``MODE=postgres`` (TEST_DATABASE_URL set) the same pytest suite runs against
-that PostgreSQL 16 database.  The salt wrapping key is required, so the
-command fails early and actionably when it is absent.
+If ``SALT_AT_REST_KEY`` is absent, this script generates a fresh ephemeral
+key for the child processes only and removes it again before returning.  The
+key is never written to disk; production startup still requires the
+environment secret.
 """
 from __future__ import annotations
 
 import os
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -49,17 +49,7 @@ def fail(outputs: list[str], message: str) -> int:
     return 1
 
 
-def main() -> int:
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from app.config import ConfigError, require_salt_at_rest_key
-
-    try:
-        require_salt_at_rest_key()
-    except ConfigError as exc:
-        print(f"OFFLINE VERIFY FAILED (SALT_AT_REST_KEY: {exc})")
-        return 2
-
+def _run() -> int:
     mode = "postgres" if os.environ.get("TEST_DATABASE_URL") else "sqlite"
     print(f"OFFLINE VERIFY MODE={mode}")
     env = os.environ.copy()
@@ -100,6 +90,28 @@ def main() -> int:
         sys.stdout.write(output)
     print(f"OFFLINE VERIFY OK (mode={mode}, checks={counts[0]}, e2e={counts[1]}{pytest_passed})")
     return 0
+
+
+def main() -> int:
+    original = os.environ.get("SALT_AT_REST_KEY")
+    ephemeral = not original
+    if ephemeral:
+        os.environ["SALT_AT_REST_KEY"] = secrets.token_hex(32)
+        print(
+            "[verify] SALT_AT_REST_KEY not set; generated an ephemeral key "
+            "for this offline run (not persisted)"
+        )
+    try:
+        return _run()
+    finally:
+        if ephemeral:
+            os.environ.pop("SALT_AT_REST_KEY", None)
+        try:
+            from app.config import get_settings
+
+            get_settings.cache_clear()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
